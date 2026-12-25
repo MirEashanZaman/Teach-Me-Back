@@ -1,0 +1,12 @@
+# Frontend dependencies and build output
+teach-me-back/node_modules/
+teach-me-back/.next/
+teach-me-back/out/
+teach-me-back/coverage/
+
+# Rust build output
+teach-me-back-api/target/
+
+# Editor and OS files
+**/.nova/
+.DS_Store
