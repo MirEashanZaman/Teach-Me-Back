@@ -2,35 +2,49 @@ services:
   pg-validator-0:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: certnode
-      POSTGRES_PASSWORD: certnode_phase6_dev
+      POSTGRES_USER: certnode_v0
+      POSTGRES_PASSWORD: certnode_v0_phase6_isolated
       POSTGRES_DB: cert_validator_0
     ports:
       - "127.0.0.1:54320:5432"
+    volumes:
+      - pg_v0_data:/var/lib/postgresql/data
 
   pg-validator-1:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: certnode
-      POSTGRES_PASSWORD: certnode_phase6_dev
+      POSTGRES_USER: certnode_v1
+      POSTGRES_PASSWORD: certnode_v1_phase6_isolated
       POSTGRES_DB: cert_validator_1
     ports:
       - "127.0.0.1:54321:5432"
+    volumes:
+      - pg_v1_data:/var/lib/postgresql/data
 
   pg-validator-2:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: certnode
-      POSTGRES_PASSWORD: certnode_phase6_dev
+      POSTGRES_USER: certnode_v2
+      POSTGRES_PASSWORD: certnode_v2_phase6_isolated
       POSTGRES_DB: cert_validator_2
     ports:
       - "127.0.0.1:54322:5432"
+    volumes:
+      - pg_v2_data:/var/lib/postgresql/data
 
   pg-validator-3:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: certnode
-      POSTGRES_PASSWORD: certnode_phase6_dev
+      POSTGRES_USER: certnode_v3
+      POSTGRES_PASSWORD: certnode_v3_phase6_isolated
       POSTGRES_DB: cert_validator_3
     ports:
       - "127.0.0.1:54323:5432"
+    volumes:
+      - pg_v3_data:/var/lib/postgresql/data
+
+volumes:
+  pg_v0_data:
+  pg_v1_data:
+  pg_v2_data:
+  pg_v3_data:

@@ -16,6 +16,7 @@ import { createGenesisBlock } from "../src/registry.ts";
 import { JsonFileChainRepository } from "../src/repository.ts";
 import type { CertificateHashInput, GenesisRegistry } from "../src/types.ts";
 import { generatePhase6MtlsPki } from "./pki.ts";
+import { runPostgresPreflight, type PgPreflightResult } from "./pg-preflight.ts";
 import { verifyLockEvidenceIndependently } from "./recovery-verifier.ts";
 
 const DISCLAIMER =
@@ -208,10 +209,21 @@ async function runPhase6Verification(): Promise<void> {
     timeline.push({ ts: new Date().toISOString(), step, detail });
   };
 
-  const pgUrls = (process.env.PHASE6_PG_URLS ?? "")
-    .split(",")
-    .map((u) => u.trim())
-    .filter(Boolean);
+  const requirePg =
+    process.env.PHASE6_REQUIRE_PG === "1" ||
+    (process.env.PHASE6_PG_URLS ?? "").trim().length > 0;
+
+  let pgPreflight: PgPreflightResult | null = null;
+  let pgUrls: string[] = [];
+  if (requirePg) {
+    pgPreflight = await runPostgresPreflight(process.env.PHASE6_PG_URLS);
+    pgUrls = pgPreflight.urls;
+    recordTimeline("postgres_preflight_passed", {
+      instance_count: pgPreflight.instances.length,
+      all_postgres_16: pgPreflight.all_postgres_16,
+      instances: pgPreflight.instances,
+    });
+  }
 
   const validatorIds = ["validator-0", "validator-1", "validator-2", "validator-3"] as const;
   const validatorKeys = Object.fromEntries(
@@ -555,13 +567,36 @@ async function runPhase6Verification(): Promise<void> {
     const dbSnapshots = await Promise.all(
       validatorIds.map((id) => workers.get(id)!.sendCommand("DUMP_SNAPSHOT")),
     );
+    const snapshotHeights = dbSnapshots.map((s) => Number(s.block_count ?? 0));
+    const snapshotHashes = new Set(dbSnapshots.map((s) => String(s.latest_hash ?? "")));
+    assert.equal(dbSnapshots.length, 4, "Must capture DB snapshots for all 4 validators.");
+    assert.equal(
+      snapshotHeights.every((count) => count === 3),
+      true,
+      "All 4 validator DB snapshots must contain genesis + blocks 1 and 2.",
+    );
+    assert.equal(snapshotHashes.size, 1, "All 4 validator DB snapshots must agree on latest_hash.");
+    recordTimeline("snapshot_artifact_consistency_verified", {
+      validator_count: dbSnapshots.length,
+      block_count: snapshotHeights[0],
+      latest_hash: dbSnapshots[0].latest_hash,
+    });
+
     writeFileSync(join(artifactDir, "db-snapshots.json"), JSON.stringify(dbSnapshots, null, 2), "utf8");
     writeFileSync(join(artifactDir, "timeline.json"), JSON.stringify(timeline, null, 2), "utf8");
+
+    const dbMode = pgPreflight
+      ? pgPreflight.all_postgres_16
+        ? "postgresql-16"
+        : "postgresql"
+      : "sqlite-pg-compat";
 
     const summary = {
       phase: 6,
       passed: true,
-      db_mode: pgUrls.length === 4 ? "postgres" : "sqlite-pg-compat",
+      db_mode: dbMode,
+      pg_all_postgres_16: pgPreflight?.all_postgres_16 ?? false,
+      pg_instances: pgPreflight?.instances ?? [],
       mtls_verified: true,
       four_independent_os_processes: true,
       sigkill_recovery_byte_identical_zero_resign: true,
@@ -571,6 +606,7 @@ async function runPhase6Verification(): Promise<void> {
       duplicate_vote_sql_pk_rejected: true,
       db_connection_loss_rollback: true,
       concurrent_recovery_workers_safe: true,
+      snapshot_artifact_consistency_verified: true,
       artifact_dir: artifactDir,
       disclaimer: DISCLAIMER,
     };

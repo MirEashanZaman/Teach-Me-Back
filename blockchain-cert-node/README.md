@@ -94,6 +94,43 @@ npm run verify:phase6
 
 > **Disclaimer:** Passing Phase 6 validates the tested distributed infrastructure conditions only and does not constitute full production security certification.
 
+### Sealing & Verifying Phase 6 Evidence Manifests (RFC 8785 / JCS)
+
+1. Run `npm run verify:phase6` to generate a frozen artifact directory (`PHASE6_ARTIFACT_DIR` or `phase6/artifacts/run-<timestamp>`).
+2. Confirm all four required artifacts exist: `process-logs.jsonl`, `db-snapshots.json`, `timeline.json`, and `summary.json`.
+3. Provision or point to an offline Ed25519 release signing key (`PHASE6_RELEASE_PRIVATE_KEY_PATH` and `PHASE6_RELEASE_KEY_ID`).
+4. Run `npm run seal:phase6` to compute exact byte sizes and SHA-256 digests, canonicalize the unsigned manifest per **RFC 8785 (JCS)** (with `signature` omitted), and write `evidence-manifest.json`.
+5. Publish `evidence-manifest.json` alongside the four frozen artifacts and distribute the trusted Ed25519 public key out-of-band.
+6. Verify integrity anytime with `PHASE6_RELEASE_PUBLIC_KEY_PATH=<pub.pem> npm run verify:manifest6`.
+7. Reject the bundle if any artifact byte size, SHA-256 digest, `signed_payload_sha256`, or Ed25519 signature check fails.
+
+> **Caveat:** A valid manifest signature proves artifact integrity and signer authenticity only; it does **not** prove test correctness, PostgreSQL 16 validation readiness, or authorization for real student credentials.
+
+### Live PostgreSQL 16 Validation Pass
+
+1. Start 4 isolated PostgreSQL 16 instances with distinct credentials and volumes:
+   ```bash
+   docker compose -f phase6/docker-compose.yml up -d
+   ```
+2. Install the PostgreSQL client driver (`npm install pg` inside `blockchain-cert-node/`).
+3. Export the 4 isolated connection strings, strict PG mode, and a dedicated output directory (never overwriting SQLite WAL manifests):
+   ```powershell
+   $env:PHASE6_REQUIRE_PG = "1"
+   $env:PHASE6_PG_URLS = "postgres://certnode_v0:certnode_v0_phase6_isolated@127.0.0.1:54320/cert_validator_0,postgres://certnode_v1:certnode_v1_phase6_isolated@127.0.0.1:54321/cert_validator_1,postgres://certnode_v2:certnode_v2_phase6_isolated@127.0.0.1:54322/cert_validator_2,postgres://certnode_v3:certnode_v3_phase6_isolated@127.0.0.1:54323/cert_validator_3"
+   $env:PHASE6_ARTIFACT_DIR = "phase6/artifacts/postgres-run"
+   ```
+4. Run strict preflight (fails loudly if any instance is missing, duplicated, or unreachable — never silently falling back to `node:sqlite`):
+   ```bash
+   npm run preflight:pg6
+   ```
+5. Run the 4-process suite, seal a dedicated `postgres-run/evidence-manifest.json` (`database_backend: "postgresql-16"`), and verify it:
+   ```bash
+   npm run verify:phase6
+   npm run seal:phase6
+   npm run verify:manifest6
+   ```
+6. **Remaining Pre-Production Gate:** Even after `postgresql_16_validation` passes, an **external security audit** is still required before authorizing real student credentials.
+
 ## Campus Deployment & Operations Checklist
 
 - **HTTPS/TLS for Signing Pages**: Serve all browser-based Web Crypto signing/approval pages strictly over HTTPS with strict CSP headers (`buildSigningPageCspHeader`) and origin allowlists.
