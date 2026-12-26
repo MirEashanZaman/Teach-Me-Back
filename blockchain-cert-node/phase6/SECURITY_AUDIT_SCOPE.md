@@ -2,7 +2,9 @@
 
 **Target Package:** `blockchain-cert-node/`  
 **Current Classification:** `Controlled demonstration ready`  
-**Real Student Credentials:** `NOT AUTHORIZED` (pending PostgreSQL 16 validation, external security audit, and institutional sign-off)
+**Live PostgreSQL 16 Validation:** **Verified in CI** (GitHub Actions `phase6-pg16.yml`, run #1 passed on `ubuntu-latest`; sealed offline at `phase6/artifacts/postgres-run/evidence-manifest.json`, `postgresql_16_validation: "passed"`, `signed_payload_sha256: d5ff2054a8f967e8b71d458bf5c4b4b781a0deeead7b132235a4b63233221993`)  
+**External Security Audit:** `pending`  
+**Real Student Credentials:** `NOT AUTHORIZED` (pending external security audit and institutional sign-off)
 
 ---
 
@@ -21,16 +23,15 @@
 
 ## 2. Verification Status Boundary
 
-### Locally Verified (Reproducible via npm Scripts)
-- **Phases 1–5 Baseline:** `npm run verify:phase1` through `npm run verify:phase5` pass with exit code `0`, strict TypeScript checks (`tsc --noEmit`) pass with zero errors, and `src/*.ts` contains zero inline comments.
-- **Phase 6 (4-Process mTLS on SQLite WAL):** `npm run verify:phase6` passes across 4 independent OS processes over real mTLS HTTPS (`sqlite-pg-compat` WAL mode), exercising `SIGKILL` recovery, byte-identical retransmission, independent lock-evidence gating, network partition + catch-up sync, delayed peer acks, SQL primary-key duplicate-vote rejection, DB write-failure rollback, and concurrent recovery workers.
-- **Evidence Manifest Sealing:** `npm run seal:phase6` and `npm run verify:manifest6` generate and verify RFC 8785 (JCS) + Ed25519 manifests over frozen artifact directories.
-- **Strict PG Fail-Loud Gate:** `PHASE6_REQUIRE_PG=1 npm run verify:phase6` fails loudly when 4 live PostgreSQL instances or the `pg` driver are absent (no silent fallback).
+### Verified (Local & CI)
+- **Phases 1–5 Baseline (Local):** `npm run verify:phase1` through `npm run verify:phase5` pass with exit code `0`, strict TypeScript checks (`tsc --noEmit`) pass with zero errors, and `src/*.ts` contains zero inline comments.
+- **Phase 6 — 4-Process mTLS on SQLite WAL & PostgreSQL 18.4 Dry-Run (Local):** `npm run verify:phase6` passes across 4 independent OS processes over real mTLS HTTPS on both per-validator `node:sqlite` WAL (`phase6/artifacts/run-<timestamp>/`) and 4 isolated local PostgreSQL 18.4 instances (`phase6/artifacts/postgres18-dryrun/`).
+- **Live PostgreSQL 16 Execution (Verified in CI):** GitHub Actions manual-dispatch workflow `.github/workflows/phase6-pg16.yml` (run #1 on `ubuntu-latest`) passed `preflight:pg6` (confirming all 4 isolated `postgres:16` containers) and `verify:phase6` with exit code `0`. The frozen artifact bundle was downloaded and sealed offline at `phase6/artifacts/postgres-run/evidence-manifest.json` (`postgresql_16_validation: "passed"`, `signed_payload_sha256: d5ff2054a8f967e8b71d458bf5c4b4b781a0deeead7b132235a4b63233221993`).
+- **Strict PG Fail-Loud Gate (Local):** `PHASE6_REQUIRE_PG=1 npm run verify:phase6` fails loudly when 4 live PostgreSQL instances or the `pg` driver are absent (no silent fallback).
 
 ### Pending Before Production / Real Student Credentials
-1. **Live PostgreSQL 16 Execution:** Running `npm run preflight:pg6`, `npm run verify:phase6`, `npm run seal:phase6`, and `npm run verify:manifest6` against 4 isolated PostgreSQL 16 instances (`phase6/docker-compose.yml` or dedicated campus DB hosts) into a separate `phase6/artifacts/postgres-run/` directory.
-2. **Independent External Security Audit:** Third-party cryptographic, protocol, transport, and operational review covering the threat targets below.
-3. **Institutional Sign-Off & Key Ceremony:** Hardware-backed / non-exportable key provisioning across 4 separate departmental validators, campus PKI issuance for mTLS, and formal approval before issuing any real student credentials.
+1. **Independent External Security Audit (`external_security_audit: "pending"`):** Third-party cryptographic, protocol, transport, supply-chain, and operational review covering the threat targets below.
+2. **Institutional Sign-Off & Key Ceremony (`real_student_credentials: "not authorized"`):** Hardware-backed / non-exportable key provisioning across 4 separate departmental validators, campus PKI issuance for mTLS, and formal approval before issuing any real student credentials.
 
 ---
 
@@ -56,7 +57,16 @@
    - Under PostgreSQL 16 `READ COMMITTED` / `REPEATABLE READ`, can two concurrent recovery workers on the same validator DB cause duplicate retransmissions, lost peer-ack updates in `recordPeerAck`, or partial state visibility?
 8. **Evidence Manifest Integrity Boundaries (`phase6/evidence-manifest.ts`)**
    - Does `jcsCanonicalize` strictly conform to RFC 8785 (key sorting, number serialization, string escaping, signature omission)?
-   - Are operational reviewers clearly informed that a valid Ed25519 manifest signature proves artifact integrity and signer authenticity only, not test correctness or PostgreSQL 16 readiness?
+   - Are operational reviewers clearly informed that a valid Ed25519 manifest signature proves artifact integrity and signer authenticity only, not test correctness or production authorization?
+9. **CI Workflow & Container Image Supply-Chain Pinning (`.github/workflows/phase6-pg16.yml`, `phase6/docker-compose.yml`)**
+   - Should GitHub Actions (`actions/checkout`, `actions/setup-node`, `actions/upload-artifact`) and `postgres:16-alpine` images be pinned by immutable SHA digests before pilot/production CI gates?
+   - Are workflow permissions (`contents: read`) and ephemeral `npm install pg --no-save` steps sufficiently isolated against dependency tampering?
+10. **X.509 mTLS Certificate Expiry & Rotation Drills (`src/peer-transport.ts`, `phase6/pki.ts`)**
+    - How do validators rotate expiring mTLS server/client certificates and update `peerCertFingerprints` without triggering consensus downtime or stale trust stores?
+    - Are CRL/OCSP or pinned-fingerprint revocation procedures tested for compromised validator TLS keys?
+11. **Offline Key Custody & Separation of Duties Across 4 Validators (`src/governance.ts`, `phase6/evidence-manifest.ts`)**
+    - Are validator signing keys, dual-approver governance keys, and the offline Ed25519 release-manifest key strictly separated across independent departmental custodians with non-exportable storage/HSMs?
+    - What prevents a single administrator from holding both dual-approver keys or co-locating multiple validator private keys on one host?
 
 ---
 
@@ -70,6 +80,12 @@ npm run verify:phase3
 npm run verify:phase4
 npm run verify:phase5
 npm run verify:phase6
-npm run seal:phase6
+```
+
+Verify the offline-sealed PostgreSQL 16 CI evidence bundle with explicit artifact directory and trusted public key paths:
+
+```powershell
+$env:PHASE6_ARTIFACT_DIR = "phase6/artifacts/postgres-run"
+$env:PHASE6_RELEASE_PUBLIC_KEY_PATH = "phase6/artifacts/postgres-run/release-key-public.pem"
 npm run verify:manifest6
 ```
