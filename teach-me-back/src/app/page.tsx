@@ -520,7 +520,7 @@ export default function Home() {
               <div className="my-auto flex flex-col items-center px-4 py-12 text-center transition-all duration-300">
                 <div className="mb-5 flex size-16 items-center justify-center rounded-2xl bg-[var(--color-bg)] text-2xl font-bold text-[var(--color-ring)]">?</div>
                 <h2 className="text-xl font-bold">Your feedback will appear here</h2>
-                <p className="mt-2 max-w-sm text-sm leading-6 text-[var(--color-muted-fg)]">Pick a sample topic or type your own, explain it in your own words, and get an understanding score, missing concepts, and a follow-up question.</p>
+                <p className="mt-2 max-w-sm text-sm leading-6 text-[var(--color-muted-fg)]">Choose a topic from the dropdown, explain it in your own words, and get an understanding score, missing concepts, and a follow-up question.</p>
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[var(--color-muted-fg)]">
                   <span className="rounded-full bg-[var(--color-muted)] px-3 py-1">1. Explain a topic</span>
                   <span className="rounded-full bg-[var(--color-muted)] px-3 py-1">2. Review your score</span>
