@@ -1,6 +1,8 @@
 import { CertificateBlockchain } from "./chain.ts";
-import { ConsensusEngine } from "./consensus-engine.ts";
+import { ConsensusEngine, type ConsensusRecoverySummary } from "./consensus-engine.ts";
+import type { ConsensusStateRepository, CrashInjector } from "./consensus-repository.ts";
 import type {
+  ConsensusStage,
   PrecommitMessage,
   PrevoteMessage,
   ProposalMessage,
@@ -21,6 +23,8 @@ export interface NodeConfig {
   governance: GovernanceRegistryState;
   nonceStore: NonceStore;
   transport: PeerTransport;
+  consensusRepository?: ConsensusStateRepository;
+  crashInjector?: CrashInjector;
 }
 
 export class CertificateNode implements PeerMessageHandler {
@@ -33,6 +37,7 @@ export class CertificateNode implements PeerMessageHandler {
   private readonly consensus: ConsensusEngine;
   private readonly mempool: Transaction[];
   private readonly quorumCertificates: Map<number, QuorumCertificate>;
+  private recovered: boolean;
 
   constructor(config: NodeConfig) {
     this.validatorId = config.validatorId;
@@ -43,6 +48,7 @@ export class CertificateNode implements PeerMessageHandler {
     this.transport = config.transport;
     this.mempool = [];
     this.quorumCertificates = new Map();
+    this.recovered = !config.consensusRepository;
 
     const nextHeight = this.blockchain.getLatestBlock().index + 1;
     this.consensus = new ConsensusEngine(
@@ -77,7 +83,33 @@ export class CertificateNode implements PeerMessageHandler {
       },
       this.governance,
       this.nonceStore,
+      config.consensusRepository,
+      config.crashInjector,
     );
+  }
+
+  private assertRecovered(): void {
+    if (!this.recovered) {
+      throw new Error(
+        `Node "${this.validatorId}" must run recoverConsensusState() before participating in consensus.`,
+      );
+    }
+  }
+
+  async recoverConsensusState(): Promise<ConsensusRecoverySummary> {
+    const summary = await this.consensus.recoverConsensusState();
+    this.recovered = true;
+    return summary;
+  }
+
+  async recordPeerAck(
+    height: number,
+    round: number,
+    stage: ConsensusStage,
+    peerId: string,
+    ackedAt?: string,
+  ): Promise<void> {
+    await this.consensus.recordPeerAck(height, round, stage, peerId, ackedAt);
   }
 
   getConsensusEngine(): ConsensusEngine {
@@ -138,6 +170,7 @@ export class CertificateNode implements PeerMessageHandler {
   }
 
   async proposeNextBlock(timestamp: string = new Date().toISOString()): Promise<ProposalMessage> {
+    this.assertRecovered();
     const transactions = this.mempool.slice();
     const block = this.blockchain.createSignedBlock(
       transactions,
@@ -149,22 +182,27 @@ export class CertificateNode implements PeerMessageHandler {
   }
 
   async triggerRoundTimeout(timestamp: string = new Date().toISOString()): Promise<RoundChangeMessage> {
+    this.assertRecovered();
     return this.consensus.triggerRoundTimeout(timestamp);
   }
 
   async handleProposal(msg: ProposalMessage): Promise<void> {
+    this.assertRecovered();
     await this.consensus.handleProposal(msg);
   }
 
   async handlePrevote(msg: PrevoteMessage): Promise<void> {
+    this.assertRecovered();
     await this.consensus.handlePrevote(msg);
   }
 
   async handlePrecommit(msg: PrecommitMessage): Promise<void> {
+    this.assertRecovered();
     await this.consensus.handlePrecommit(msg);
   }
 
   async handleRoundChange(msg: RoundChangeMessage): Promise<void> {
+    this.assertRecovered();
     await this.consensus.handleRoundChange(msg);
   }
 

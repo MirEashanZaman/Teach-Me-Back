@@ -1,8 +1,15 @@
 import { hashBlockBody } from "./canonical.ts";
+import type {
+  ConsensusStateRepository,
+  CrashInjector,
+  DurableVoteRecord,
+  LockEvidence,
+} from "./consensus-repository.ts";
 import {
   ConsensusRoundGuard,
   hasQuorum,
   type ConsensusMessage,
+  type ConsensusStage,
   type PrecommitMessage,
   type PrevoteMessage,
   type ProposalMessage,
@@ -46,6 +53,15 @@ function unsignedMessageBody(msg: ConsensusMessage): Record<string, unknown> {
   return rest;
 }
 
+export interface ConsensusRecoverySummary {
+  recovered: boolean;
+  height: number;
+  round: number;
+  recoveredVotes: DurableVoteRecord[];
+  retransmittedVotes: DurableVoteRecord[];
+  lockEvidence: LockEvidence;
+}
+
 export class ConsensusEngine {
   private readonly validatorId: string;
   private readonly privateKeyPem: string;
@@ -53,6 +69,8 @@ export class ConsensusEngine {
   private readonly registry: GenesisRegistry;
   private readonly revocationHook?: KeyRevocationHook;
   private readonly nonceStore?: NonceStore;
+  private readonly consensusRepository?: ConsensusStateRepository;
+  private readonly crashInjector?: CrashInjector;
   private readonly callbacks: ConsensusCallbacks;
   private readonly roundGuard: ConsensusRoundGuard;
   private readonly proposalsByRound: Map<string, ProposalMessage>;
@@ -66,6 +84,7 @@ export class ConsensusEngine {
   private height: number;
   private round: number;
   private voteLock: VoteLockState;
+  private lockedProposal: ProposalMessage | undefined;
   private validRoundProof: PrevoteMessage[] | undefined;
 
   constructor(
@@ -77,6 +96,8 @@ export class ConsensusEngine {
     callbacks: ConsensusCallbacks,
     revocationHook?: KeyRevocationHook,
     nonceStore?: NonceStore,
+    consensusRepository?: ConsensusStateRepository,
+    crashInjector?: CrashInjector,
   ) {
     this.validatorId = validatorId;
     this.privateKeyPem = privateKeyPem;
@@ -84,6 +105,8 @@ export class ConsensusEngine {
     this.registry = registry;
     this.revocationHook = revocationHook;
     this.nonceStore = nonceStore;
+    this.consensusRepository = consensusRepository;
+    this.crashInjector = crashInjector;
     this.callbacks = callbacks;
     this.roundGuard = new ConsensusRoundGuard();
     this.proposalsByRound = new Map();
@@ -104,6 +127,7 @@ export class ConsensusEngine {
       valid_round: null,
       valid_block_hash: null,
     };
+    this.lockedProposal = undefined;
     this.validRoundProof = undefined;
   }
 
@@ -117,6 +141,17 @@ export class ConsensusEngine {
 
   getVoteLockState(): VoteLockState {
     return { ...this.voteLock };
+  }
+
+  getLockEvidence(): LockEvidence {
+    const evidence: LockEvidence = {};
+    if (this.lockedProposal) {
+      evidence.locked_proposal = this.lockedProposal;
+    }
+    if (this.validRoundProof) {
+      evidence.prevote_proof = this.validRoundProof.slice();
+    }
+    return evidence;
   }
 
   getCurrentProposer(): string {
@@ -137,7 +172,199 @@ export class ConsensusEngine {
       valid_round: null,
       valid_block_hash: null,
     };
+    this.lockedProposal = undefined;
     this.validRoundProof = undefined;
+  }
+
+  async recoverConsensusState(): Promise<ConsensusRecoverySummary> {
+    if (!this.consensusRepository) {
+      return {
+        recovered: false,
+        height: this.height,
+        round: this.round,
+        recoveredVotes: [],
+        retransmittedVotes: [],
+        lockEvidence: this.getLockEvidence(),
+      };
+    }
+
+    const persisted = await this.consensusRepository.loadState(this.validatorId);
+    if (!persisted) {
+      return {
+        recovered: false,
+        height: this.height,
+        round: this.round,
+        recoveredVotes: [],
+        retransmittedVotes: [],
+        lockEvidence: this.getLockEvidence(),
+      };
+    }
+
+    if (persisted.height >= this.height) {
+      this.height = persisted.height;
+      this.round = persisted.round;
+      this.voteLock = { ...persisted.vote_lock };
+      this.lockedProposal = persisted.lock_evidence.locked_proposal;
+      this.validRoundProof = persisted.lock_evidence.prevote_proof;
+
+      if (this.lockedProposal) {
+        const proposalKey = `${this.lockedProposal.height}:${this.lockedProposal.round}`;
+        this.proposalsByRound.set(proposalKey, this.lockedProposal);
+      }
+      if (this.validRoundProof) {
+        for (const proofVote of this.validRoundProof) {
+          const bucketKey = `${proofVote.height}:${proofVote.round}:${proofVote.block_hash ?? "NIL"}`;
+          let bucket = this.prevotesByRoundHash.get(bucketKey);
+          if (!bucket) {
+            bucket = new Map();
+            this.prevotesByRoundHash.set(bucketKey, bucket);
+          }
+          bucket.set(proofVote.validator_id, proofVote);
+        }
+      }
+    }
+
+    const retransmittedVotes: DurableVoteRecord[] = [];
+    for (const vote of persisted.votes) {
+      if (!this.roundGuard.hasVoted(vote.height, vote.round, vote.stage, vote.validator_id)) {
+        this.roundGuard.recordVote(
+          vote.height,
+          vote.round,
+          vote.stage,
+          vote.validator_id,
+          vote.block_hash,
+        );
+      }
+      const roundKey = `${vote.height}:${vote.round}`;
+      if (vote.stage === "PREVOTE") {
+        this.sentPrevoteRounds.add(roundKey);
+      } else if (vote.stage === "PRECOMMIT") {
+        this.sentPrecommitRounds.add(roundKey);
+      } else if (vote.stage === "ROUND_CHANGE") {
+        this.sentRoundChangeTargets.add(roundKey);
+      }
+
+      if (vote.delivery_state === "COMMITTED_LOCAL") {
+        await this.dispatchVoteMessage(vote.message);
+        const transmittedAt = new Date().toISOString();
+        await this.consensusRepository.markVoteTransmitted(
+          vote.validator_id,
+          vote.height,
+          vote.round,
+          vote.stage,
+          transmittedAt,
+        );
+        retransmittedVotes.push({
+          ...vote,
+          delivery_state: "TRANSMITTED",
+          transmitted_at: transmittedAt,
+        });
+      }
+    }
+
+    return {
+      recovered: true,
+      height: this.height,
+      round: this.round,
+      recoveredVotes: persisted.votes,
+      retransmittedVotes,
+      lockEvidence: this.getLockEvidence(),
+    };
+  }
+
+  async recordPeerAck(
+    height: number,
+    round: number,
+    stage: ConsensusStage,
+    peerId: string,
+    ackedAt: string = new Date().toISOString(),
+  ): Promise<void> {
+    if (!this.consensusRepository) {
+      return;
+    }
+    await this.consensusRepository.recordPeerAck(
+      this.validatorId,
+      height,
+      round,
+      stage,
+      peerId,
+      ackedAt,
+    );
+  }
+
+  private async dispatchVoteMessage(message: ConsensusMessage): Promise<void> {
+    if (message.stage === "PROPOSE") {
+      await this.callbacks.onBroadcastProposal(message);
+    } else if (message.stage === "PREVOTE") {
+      await this.callbacks.onBroadcastPrevote(message);
+    } else if (message.stage === "PRECOMMIT") {
+      await this.callbacks.onBroadcastPrecommit(message);
+    } else {
+      await this.callbacks.onBroadcastRoundChange(message);
+    }
+  }
+
+  private async persistAndDispatchSelfVote(
+    message: ConsensusMessage,
+    blockHash: string | null,
+    nextVoteLock: VoteLockState,
+    nextLockEvidence: LockEvidence,
+    onAfterLocalCommit: () => Promise<void>,
+  ): Promise<void> {
+    const ctx = {
+      validator_id: this.validatorId,
+      height: message.height,
+      round: message.round,
+      stage: message.stage,
+    };
+    this.crashInjector?.("BEFORE_PERSIST", ctx);
+
+    if (this.consensusRepository) {
+      const committedAt = new Date().toISOString();
+      const durableVote: DurableVoteRecord = {
+        validator_id: this.validatorId,
+        height: message.height,
+        round: message.round,
+        stage: message.stage,
+        block_hash: blockHash,
+        message,
+        delivery_state: "COMMITTED_LOCAL",
+        peer_acks: {},
+        committed_at: committedAt,
+      };
+      await this.consensusRepository.commitVoteAndState({
+        validator_id: this.validatorId,
+        height: message.height,
+        round: message.round,
+        stage: message.stage,
+        vote_lock: nextVoteLock,
+        lock_evidence: nextLockEvidence,
+        vote: durableVote,
+        beforeCommitHook: this.crashInjector
+          ? () => this.crashInjector?.("DURING_PERSIST", ctx)
+          : undefined,
+      });
+    }
+
+    this.voteLock = { ...nextVoteLock };
+    this.lockedProposal = nextLockEvidence.locked_proposal;
+    this.validRoundProof = nextLockEvidence.prevote_proof;
+
+    await onAfterLocalCommit();
+
+    this.crashInjector?.("AFTER_COMMIT_BEFORE_BROADCAST", ctx);
+    await this.dispatchVoteMessage(message);
+
+    if (this.consensusRepository) {
+      await this.consensusRepository.markVoteTransmitted(
+        this.validatorId,
+        message.height,
+        message.round,
+        message.stage,
+        new Date().toISOString(),
+      );
+    }
+    this.crashInjector?.("AFTER_BROADCAST", ctx);
   }
 
   private verifyMessageSignature(msg: ConsensusMessage): void {
@@ -261,8 +488,15 @@ export class ConsensusEngine {
 
     const proposal = this.signMessage<ProposalMessage>(unsignedProposal);
 
-    await this.handleProposal(proposal);
-    await this.callbacks.onBroadcastProposal(proposal);
+    await this.persistAndDispatchSelfVote(
+      proposal,
+      proposal.block_hash,
+      this.voteLock,
+      this.getLockEvidence(),
+      async () => {
+        await this.handleProposal(proposal);
+      },
+    );
     return proposal;
   }
 
@@ -313,8 +547,18 @@ export class ConsensusEngine {
       block_hash: canVoteForProposal ? proposal.block_hash : null,
     });
 
-    await this.handlePrevote(prevote);
-    await this.callbacks.onBroadcastPrevote(prevote);
+    await this.persistAndDispatchSelfVote(
+      prevote,
+      prevote.block_hash,
+      this.voteLock,
+      {
+        locked_proposal: this.lockedProposal ?? proposal,
+        prevote_proof: this.validRoundProof,
+      },
+      async () => {
+        await this.handlePrevote(prevote);
+      },
+    );
   }
 
   private async tryFinalize(height: number, round: number, blockHash: string): Promise<void> {
@@ -374,14 +618,19 @@ export class ConsensusEngine {
 
     if (prevote.block_hash !== null && hasQuorum(bucket.size, this.validatorIds.length)) {
       this.sentPrecommitRounds.add(roundKey);
-      this.validRoundProof = Array.from(bucket.values());
-      this.voteLock = {
+      const proof = Array.from(bucket.values());
+      const nextVoteLock: VoteLockState = {
         height: this.height,
         round: this.round,
         locked_round: this.round,
         locked_block_hash: prevote.block_hash,
         valid_round: this.round,
         valid_block_hash: prevote.block_hash,
+      };
+      const proposalForRound = this.proposalsByRound.get(roundKey) ?? this.lockedProposal;
+      const nextLockEvidence: LockEvidence = {
+        locked_proposal: proposalForRound,
+        prevote_proof: proof,
       };
 
       const precommit = this.signMessage<PrecommitMessage>({
@@ -393,8 +642,15 @@ export class ConsensusEngine {
         block_hash: prevote.block_hash,
       });
 
-      await this.handlePrecommit(precommit);
-      await this.callbacks.onBroadcastPrecommit(precommit);
+      await this.persistAndDispatchSelfVote(
+        precommit,
+        precommit.block_hash,
+        nextVoteLock,
+        nextLockEvidence,
+        async () => {
+          await this.handlePrecommit(precommit);
+        },
+      );
     }
   }
 
@@ -441,8 +697,15 @@ export class ConsensusEngine {
       prepared_round: this.voteLock.valid_round,
       prepared_block_hash: this.voteLock.valid_block_hash,
     });
-    await this.handleRoundChange(message);
-    await this.callbacks.onBroadcastRoundChange(message);
+    await this.persistAndDispatchSelfVote(
+      message,
+      message.prepared_block_hash,
+      this.voteLock,
+      this.getLockEvidence(),
+      async () => {
+        await this.handleRoundChange(message);
+      },
+    );
     return message;
   }
 

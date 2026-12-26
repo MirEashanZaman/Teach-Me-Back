@@ -24,6 +24,8 @@ Self-hosted, permissioned certificate blockchain core written in TypeScript for 
 - `src/checkpoint.ts` — `CheckpointService` for signed JSONL block-hash checkpoints and `verifyCheckpointAgainstChain` to detect historical rewrites.
 - `src/backup.ts` — AES-256-GCM + `scrypt` encrypted backup/restore utilities verifying chain integrity and checkpoint alignment after restore.
 - `src/verify-phase4.ts` — End-to-end Phase 4 lifecycle, revocation/replacement, backup/restore, and Postgres transactional drill.
+- `src/consensus-repository.ts` — Durable `ConsensusStateRepository` interface, `PostgresConsensusRepository` (`POSTGRES_CONSENSUS_SCHEMA_SQL` with `PRIMARY KEY (validator_id, height, round, stage)`), and atomic `JsonFileConsensusRepository` persisting votes, `VoteLockState`, `LockEvidence`, and three-state delivery tracking (`COMMITTED_LOCAL` -> `TRANSMITTED` -> `PEER_ACKED`).
+- `src/verify-phase5.ts` — Crash-injection and startup-recovery verification script across all four crash points (`BEFORE_PERSIST`, `DURING_PERSIST`, `AFTER_COMMIT_BEFORE_BROADCAST`, `AFTER_BROADCAST`).
 
 ## Running Phase 1 Verification
 
@@ -67,6 +69,17 @@ npm run verify:phase4
 ```
 
 Verifies the full 4-validator issuance lifecycle, signed JSONL checkpoint export, AES-256-GCM encrypted backup + wipe/restore + checkpoint alignment, student bundle `VALID` vs `TAMPERED` checks, certificate revocation + replacement (`REVOKED` vs `VALID`), corrupted/wrong-passphrase backup rejection, and PostgreSQL transactional `BEGIN / COMMIT / ROLLBACK`.
+
+## Running Phase 5 Verification (Consensus Crash Recovery)
+
+```bash
+cd blockchain-cert-node
+npm run verify:phase5
+```
+
+Verifies durable commit-before-broadcast across all four crash points (`BEFORE_PERSIST`, `DURING_PERSIST`, `AFTER_COMMIT_BEFORE_BROADCAST`, `AFTER_BROADCAST`), three-state vote delivery tracking (`COMMITTED_LOCAL` -> `TRANSMITTED` -> `PEER_ACKED`), startup recovery (`recoverConsensusState()`) reconstructing `VoteLockState` and `LockEvidence` (`locked_proposal` + `prevote_proof`), re-transmission of `COMMITTED_LOCAL` votes without re-signing, and unique `(validator_id, height, round, stage)` constraints preventing conflicting votes across restarts.
+
+> **Pre-Pilot Gate:** Before live campus production issuance, complete multi-process integration testing across **4 independent OS processes** backed by **live PostgreSQL** instances with mTLS peer sync, followed by an **external security review**.
 
 ## Campus Deployment & Operations Checklist
 
