@@ -1,6 +1,6 @@
 services:
   pg-validator-0:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: certnode_v0
       POSTGRES_PASSWORD: certnode_v0_phase6_isolated
@@ -11,7 +11,7 @@ services:
       - pg_v0_data:/var/lib/postgresql/data
 
   pg-validator-1:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: certnode_v1
       POSTGRES_PASSWORD: certnode_v1_phase6_isolated
@@ -22,7 +22,7 @@ services:
       - pg_v1_data:/var/lib/postgresql/data
 
   pg-validator-2:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: certnode_v2
       POSTGRES_PASSWORD: certnode_v2_phase6_isolated
@@ -33,7 +33,7 @@ services:
       - pg_v2_data:/var/lib/postgresql/data
 
   pg-validator-3:
-    image: postgres:16-alpine
+    image: postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
     environment:
       POSTGRES_USER: certnode_v3
       POSTGRES_PASSWORD: certnode_v3_phase6_isolated

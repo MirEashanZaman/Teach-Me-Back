@@ -45,10 +45,15 @@ $env:PHASE6_REQUIRE_PG = "1"; npm run verify:phase6; Remove-Item Env:PHASE6_REQU
 ### E. Evidence Manifest Verification (RFC 8785 + Ed25519)
 ```powershell
 $env:PHASE6_ARTIFACT_DIR = "phase6/artifacts/postgres-run"
-$env:PHASE6_RELEASE_PUBLIC_KEY_PATH = "phase6/artifacts/postgres-run/release-key-public.pem"
+$env:PHASE6_RELEASE_PUBLIC_KEY_PATH = "<path-to-out-of-band-release-key-public.pem>"
+$env:PHASE6_RELEASE_PUBLIC_KEY_SHA256 = "bd2909c2f2371773e3e165b19f447b941d5d0fc904f27a47d09bbc4e990db78e"
 npm run verify:manifest6
 ```
-- **Expected:** Recomputes all 4 artifact byte sizes and SHA-256 digests (`process-logs.jsonl`, `db-snapshots.json`, `timeline.json`, `summary.json`), canonicalizes the unsigned manifest per RFC 8785 (JCS), and verifies the Ed25519 signature (`valid: true`, `verified_artifacts: 4`, `signed_payload_sha256: d5ff2054a8f967e8b71d458bf5c4b4b781a0deeead7b132235a4b63233221993`).
+- **Expected:** Fails closed if `PHASE6_RELEASE_PUBLIC_KEY_PATH` or `PHASE6_RELEASE_PUBLIC_KEY_SHA256` is missing, if the key fingerprint does not match the pinned SHA-256, or if a bundle-local key is passed without explicit pinning (`PHASE6_ALLOW_BUNDLE_KEY_WITH_PIN=1` for legacy bundles). On a valid out-of-band key + pinned fingerprint, recomputes all 4 artifact byte sizes and SHA-256 digests and verifies the Ed25519 signature (`valid: true`, `verified_artifacts: 4`, `signed_payload_sha256: d5ff2054a8f967e8b71d458bf5c4b4b781a0deeead7b132235a4b63233221993`).
+
+### F. Database Failure Boundary (Injected vs. Real PostgreSQL Faults)
+- **Injected application-layer failure (`verify:phase6`):** `setFailNextWrite()` simulates a write failure before SQL driver dispatch to verify transaction rollback plumbing without requiring a live PostgreSQL process kill.
+- **Real PostgreSQL backend & TCP faults (`npm run verify:pg-faults`):** Against a live PostgreSQL instance (`PHASE6_FAULT_PG_URL` or `PHASE6_PG_URLS`), exercises real `pg_terminate_backend(pg_backend_pid())` mid-transaction, TCP socket drop before `COMMIT` reaches PostgreSQL, TCP socket drop after server `COMMIT` before client ack (ambiguous commit outcome), and post-restart `recoverConsensusState()` byte-identical retransmission with conflicting-vote rejection.
 
 ---
 

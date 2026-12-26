@@ -1,8 +1,8 @@
 import { execSync } from "node:child_process";
-import { createHash, generateKeyPairSync, randomBytes, sign, verify } from "node:crypto";
+import { createHash, randomBytes, sign, verify } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { arch, platform, release } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const REQUIRED_PHASE6_ARTIFACTS = [
@@ -104,6 +104,16 @@ export function jcsCanonicalize(value: unknown): string {
 
 function sha256Hex(bytes: Buffer): string {
   return createHash("sha256").update(bytes).digest("hex");
+}
+
+export function computePublicKeySha256(publicKeyPem: string | Buffer): string {
+  const raw = typeof publicKeyPem === "string" ? Buffer.from(publicKeyPem, "utf8") : publicKeyPem;
+  return sha256Hex(raw);
+}
+
+function isPathInsideDirectory(filePath: string, directoryPath: string): boolean {
+  const rel = relative(resolve(directoryPath), resolve(filePath));
+  return rel === "" || (!rel.startsWith("..") && !rel.startsWith("/") && !/^[a-zA-Z]:/.test(rel));
 }
 
 function resolveSourceRevision(): string {
@@ -211,11 +221,25 @@ export function sealEvidenceManifest(options: {
 export function verifyEvidenceManifest(options: {
   artifactDir: string;
   trustedPublicKeyPem: string;
+  expectedPublicKeySha256?: string;
   manifestPath?: string;
   manifest?: EvidenceManifest;
   expectedKeyId?: string;
 }): ManifestVerificationResult {
   const reasons: string[] = [];
+  const actualPublicKeySha256 = computePublicKeySha256(options.trustedPublicKeyPem);
+
+  if (options.expectedPublicKeySha256 !== undefined) {
+    const normalizedExpected = options.expectedPublicKeySha256.trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(normalizedExpected)) {
+      reasons.push("expectedPublicKeySha256 must be a valid 64-character lowercase hex SHA-256 digest.");
+    } else if (actualPublicKeySha256 !== normalizedExpected) {
+      reasons.push(
+        `Trusted public key SHA-256 mismatch: expected ${normalizedExpected}, got ${actualPublicKeySha256}.`,
+      );
+    }
+  }
+
   const manifest: EvidenceManifest =
     options.manifest ??
     (JSON.parse(
@@ -325,19 +349,18 @@ function runCli(): void {
 
   if (mode === "seal") {
     const keyId = process.env.PHASE6_RELEASE_KEY_ID?.trim() || "offline-release-key-1";
-    let privateKeyPem: string;
-    let publicKeyPath = process.env.PHASE6_RELEASE_PUBLIC_KEY_PATH?.trim();
-
-    if (process.env.PHASE6_RELEASE_PRIVATE_KEY_PATH?.trim()) {
-      privateKeyPem = readFileSync(process.env.PHASE6_RELEASE_PRIVATE_KEY_PATH.trim(), "utf8");
-    } else {
-      const generated = generateKeyPairSync("ed25519", {
-        publicKeyEncoding: { type: "spki", format: "pem" },
-        privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      });
-      privateKeyPem = generated.privateKey;
-      publicKeyPath = join(artifactDir, "release-key-public.pem");
-      writeFileSync(publicKeyPath, generated.publicKey, { encoding: "utf8", mode: 0o644 });
+    const privateKeyPath = process.env.PHASE6_RELEASE_PRIVATE_KEY_PATH?.trim();
+    if (!privateKeyPath) {
+      throw new Error(
+        "PHASE6_RELEASE_PRIVATE_KEY_PATH is required to seal an evidence manifest. Automatic key generation is disabled.",
+      );
+    }
+    if (!existsSync(privateKeyPath)) {
+      throw new Error(`Release private key file does not exist or is unreadable: ${privateKeyPath}`);
+    }
+    const privateKeyPem = readFileSync(privateKeyPath, "utf8");
+    if (!privateKeyPem.includes("BEGIN PRIVATE KEY")) {
+      throw new Error(`Invalid Ed25519 PEM private key at ${privateKeyPath}.`);
     }
 
     const manifest = sealEvidenceManifest({
@@ -351,7 +374,6 @@ function runCli(): void {
           action: "seal",
           artifact_dir: artifactDir,
           manifest_path: join(artifactDir, "evidence-manifest.json"),
-          public_key_path: publicKeyPath ?? null,
           key_id: manifest.signature.key_id,
           signed_payload_sha256: manifest.signature.signed_payload_sha256,
           artifacts_sealed: manifest.artifacts.length,
@@ -366,16 +388,36 @@ function runCli(): void {
   }
 
   if (mode === "verify") {
-    const pubKeyPath =
-      process.env.PHASE6_RELEASE_PUBLIC_KEY_PATH?.trim() ||
-      join(artifactDir, "release-key-public.pem");
-    if (!existsSync(pubKeyPath)) {
-      throw new Error(`Trusted public key not found at ${pubKeyPath}. Set PHASE6_RELEASE_PUBLIC_KEY_PATH.`);
+    const pubKeyPath = process.env.PHASE6_RELEASE_PUBLIC_KEY_PATH?.trim();
+    const expectedPubKeySha256 = process.env.PHASE6_RELEASE_PUBLIC_KEY_SHA256?.trim().toLowerCase();
+
+    if (!pubKeyPath) {
+      throw new Error(
+        "PHASE6_RELEASE_PUBLIC_KEY_PATH is required. Defaulting to a key inside the evidence bundle directory is disabled.",
+      );
     }
+    if (!expectedPubKeySha256 || !/^[0-9a-f]{64}$/.test(expectedPubKeySha256)) {
+      throw new Error(
+        "PHASE6_RELEASE_PUBLIC_KEY_SHA256 is required and must be a 64-character hex SHA-256 fingerprint.",
+      );
+    }
+    if (!existsSync(pubKeyPath)) {
+      throw new Error(`Trusted public key not found at ${pubKeyPath}.`);
+    }
+    if (
+      isPathInsideDirectory(pubKeyPath, artifactDir) &&
+      process.env.PHASE6_ALLOW_BUNDLE_KEY_WITH_PIN !== "1"
+    ) {
+      throw new Error(
+        "Refusing unpinned bundle-local public key. Supply an independently distributed out-of-band key path (or set PHASE6_ALLOW_BUNDLE_KEY_WITH_PIN=1 alongside the pinned SHA-256 fingerprint for legacy bundles).",
+      );
+    }
+
     const trustedPublicKeyPem = readFileSync(pubKeyPath, "utf8");
     const result = verifyEvidenceManifest({
       artifactDir,
       trustedPublicKeyPem,
+      expectedPublicKeySha256: expectedPubKeySha256,
       expectedKeyId: process.env.PHASE6_RELEASE_KEY_ID?.trim() || undefined,
     });
     console.log(
@@ -383,6 +425,7 @@ function runCli(): void {
         {
           action: "verify",
           artifact_dir: artifactDir,
+          public_key_sha256: computePublicKeySha256(trustedPublicKeyPem),
           ...result,
           caveat:
             "Signature validity proves artifact integrity and signer authenticity only, not test correctness or PostgreSQL 16 readiness.",

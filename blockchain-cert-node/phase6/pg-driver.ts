@@ -7,6 +7,7 @@ export interface Phase6DbPoolHandle {
   pool: SqlPool;
   mode: "postgres" | "sqlite-pg-compat";
   setFailNextWrite(shouldFail: boolean): void;
+  setInjectedAppLayerWriteFailure(shouldFail: boolean): void;
   close(): Promise<void>;
 }
 
@@ -48,9 +49,13 @@ export async function createPhase6SqlPool(options: {
   if (options.postgresUrl) {
     const pgModuleName = "pg";
     const pgModule = (await import(pgModuleName)) as {
-      Pool: new (config: { connectionString: string }) => SqlPool & { end(): Promise<void> };
+      Pool: new (config: { connectionString: string }) => SqlPool & {
+        on(event: string, listener: (err: Error) => void): void;
+        end(): Promise<void>;
+      };
     };
     const rawPool = new pgModule.Pool({ connectionString: options.postgresUrl });
+    rawPool.on("error", () => {});
 
     const wrappedPool: SqlPool = {
       async query<Row = Record<string, unknown>>(
@@ -59,7 +64,7 @@ export async function createPhase6SqlPool(options: {
       ): Promise<SqlQueryResult<Row>> {
         if (failNextWrite && /^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) {
           failNextWrite = false;
-          throw new Error("Simulated PostgreSQL connection loss during write.");
+          throw new Error("Injected application-layer write failure (simulated connection loss before SQL driver dispatch).");
         }
         return rawPool.query<Row>(sql, params);
       },
@@ -72,7 +77,7 @@ export async function createPhase6SqlPool(options: {
           ): Promise<SqlQueryResult<Row>> {
             if (failNextWrite && /^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) {
               failNextWrite = false;
-              throw new Error("Simulated PostgreSQL connection loss during write.");
+              throw new Error("Injected application-layer write failure (simulated connection loss before SQL driver dispatch).");
             }
             return rawClient.query<Row>(sql, params);
           },
@@ -87,6 +92,9 @@ export async function createPhase6SqlPool(options: {
       pool: wrappedPool,
       mode: "postgres",
       setFailNextWrite(shouldFail: boolean) {
+        failNextWrite = shouldFail;
+      },
+      setInjectedAppLayerWriteFailure(shouldFail: boolean) {
         failNextWrite = shouldFail;
       },
       async close() {
@@ -108,7 +116,7 @@ export async function createPhase6SqlPool(options: {
   ): SqlQueryResult<Row> => {
     if (failNextWrite && /^\s*(INSERT|UPDATE|DELETE)/i.test(sql)) {
       failNextWrite = false;
-      throw new Error("Simulated database connection loss during write.");
+      throw new Error("Injected application-layer write failure (simulated connection loss before SQL driver dispatch).");
     }
     const translated = translatePgSqlToSqlite(sql);
     if (translated.includes("CREATE TABLE")) {
@@ -173,6 +181,9 @@ export async function createPhase6SqlPool(options: {
     pool,
     mode: "sqlite-pg-compat",
     setFailNextWrite(shouldFail: boolean) {
+      failNextWrite = shouldFail;
+    },
+    setInjectedAppLayerWriteFailure(shouldFail: boolean) {
       failNextWrite = shouldFail;
     },
     async close() {

@@ -13,21 +13,20 @@ jobs:
       PHASE6_REQUIRE_PG: "1"
       PHASE6_PG_URLS: "postgres://certnode_v0:certnode_v0_phase6_isolated@127.0.0.1:54320/cert_validator_0,postgres://certnode_v1:certnode_v1_phase6_isolated@127.0.0.1:54321/cert_validator_1,postgres://certnode_v2:certnode_v2_phase6_isolated@127.0.0.1:54322/cert_validator_2,postgres://certnode_v3:certnode_v3_phase6_isolated@127.0.0.1:54323/cert_validator_3"
       PHASE6_ARTIFACT_DIR: "phase6/artifacts/postgres-run"
+      PINNED_POSTGRES_IMAGE: "postgres:16-alpine@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93"
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Set up Node.js 22
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: "22"
 
-      - name: Install dependencies and pg driver
+      - name: Install pinned dependencies from lockfile
         working-directory: blockchain-cert-node
-        run: |
-          npm install
-          npm install pg --no-save
+        run: npm ci
 
       - name: Start 4 isolated PostgreSQL 16 containers
         working-directory: blockchain-cert-node
@@ -59,9 +58,18 @@ jobs:
         working-directory: blockchain-cert-node
         run: npm run verify:phase6
 
+      - name: Run real PostgreSQL backend termination and ambiguous-commit fault suite
+        working-directory: blockchain-cert-node
+        run: npm run verify:pg-faults
+
+      - name: Emit CI execution metadata alongside evidence bundle
+        working-directory: blockchain-cert-node
+        run: |
+          node -e 'const fs = require("node:fs"); const path = require("node:path"); const meta = { commit_sha: process.env.GITHUB_SHA || "unknown", workflow_run_id: process.env.GITHUB_RUN_ID || "unknown", workflow_run_attempt: process.env.GITHUB_RUN_ATTEMPT || "1", workflow_ref: process.env.GITHUB_REF || "unknown", pinned_postgres_image: process.env.PINNED_POSTGRES_IMAGE, recorded_at_utc: new Date().toISOString() }; fs.writeFileSync(path.join(process.env.PHASE6_ARTIFACT_DIR, "ci-metadata.json"), JSON.stringify(meta, null, 2) + "\n", "utf8");'
+
       - name: Upload frozen PostgreSQL 16 artifact bundle for offline Ed25519 sealing
         if: success()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: phase6-postgresql16-evidence-${{ github.sha }}
           path: blockchain-cert-node/phase6/artifacts/postgres-run
