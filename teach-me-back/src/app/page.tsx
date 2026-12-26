@@ -103,7 +103,7 @@ export default function Home() {
     setError(null);
     setOfflineWarning(
       previousSnapshot.isOfflineFallback
-        ? "Restored previous offline fallback estimate. Start the Rust API at 127.0.0.1:4000 for live scoring."
+        ? "Offline mode: concept-based estimate (start Rust API on :4000 for full scoring)."
         : null,
     );
     setFollowUpError(null);
@@ -328,10 +328,10 @@ export default function Home() {
                 {offlineWarning && (
                   <div role="alert" className="rounded-2xl border border-[var(--color-accent)] bg-[var(--color-accent)]/20 p-4 text-sm transition-all duration-300">
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-[var(--color-fg)]">API offline</p>
+                      <p className="font-bold text-[var(--color-fg)]">Offline mode</p>
                       <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-bold text-[var(--color-fg)]">Offline fallback</span>
                     </div>
-                    <p className="mt-1 leading-5 text-[var(--color-muted-fg)]">{offlineWarning}</p>
+                    <p className="mt-1 leading-5 text-[var(--color-muted-fg)]">Offline mode: concept-based estimate (start Rust API on :4000 for full scoring).</p>
                   </div>
                 )}
 
