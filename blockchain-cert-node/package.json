@@ -7,6 +7,7 @@
     "verify:phase1": "node src/verify-phase1.ts",
     "verify:phase2": "node src/verify-phase2.ts",
     "verify:phase3": "node src/verify-phase3.ts",
+    "verify:phase4": "node src/verify-phase4.ts",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

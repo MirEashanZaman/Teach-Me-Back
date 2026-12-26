@@ -20,6 +20,10 @@ Self-hosted, permissioned certificate blockchain core written in TypeScript for 
 - `src/peer-transport.ts` — Authenticated HTTP/HTTPS peer sync endpoints (`/consensus/proposal`, `/consensus/prevote`, `/consensus/precommit`, `/consensus/round-change`, `/chain/status`, `/chain/blocks`) with mTLS configuration (`caCert`, `cert`, `key`, `requestCert`, `rejectUnauthorized`) plus a deterministic in-process mock transport for testing.
 - `src/node.ts` — `CertificateNode` runtime combining blockchain persistence, governance revocation checks, nonce/replay protection, consensus engine, and peer catch-up sync.
 - `src/verify-phase3.ts` — End-to-end Phase 3 4-validator consensus and sync verification script.
+- `src/postgres-repository.ts` — `PostgresChainRepository` implementing `ChainRepository` against `POSTGRES_SCHEMA_SQL` with transactional `BEGIN / COMMIT / ROLLBACK` block + transaction writes.
+- `src/checkpoint.ts` — `CheckpointService` for signed JSONL block-hash checkpoints and `verifyCheckpointAgainstChain` to detect historical rewrites.
+- `src/backup.ts` — AES-256-GCM + `scrypt` encrypted backup/restore utilities verifying chain integrity and checkpoint alignment after restore.
+- `src/verify-phase4.ts` — End-to-end Phase 4 lifecycle, revocation/replacement, backup/restore, and Postgres transactional drill.
 
 ## Running Phase 1 Verification
 
@@ -54,6 +58,23 @@ npm run verify:phase3
 ```
 
 Spins up 4 validators over the deterministic in-process transport and verifies 4/4 finalization, 3/4 quorum with 1 validator offline, safe pause with 2 validators offline, timeout -> `RoundChange` recovery, double-vote/equivocation rejection, and missed-block catch-up sync when an offline validator rejoins.
+
+## Running Phase 4 Verification
+
+```bash
+cd blockchain-cert-node
+npm run verify:phase4
+```
+
+Verifies the full 4-validator issuance lifecycle, signed JSONL checkpoint export, AES-256-GCM encrypted backup + wipe/restore + checkpoint alignment, student bundle `VALID` vs `TAMPERED` checks, certificate revocation + replacement (`REVOKED` vs `VALID`), corrupted/wrong-passphrase backup rejection, and PostgreSQL transactional `BEGIN / COMMIT / ROLLBACK`.
+
+## Campus Deployment & Operations Checklist
+
+- **HTTPS/TLS for Signing Pages**: Serve all browser-based Web Crypto signing/approval pages strictly over HTTPS with strict CSP headers (`buildSigningPageCspHeader`) and origin allowlists.
+- **mTLS for Peer Sync**: Enable `MtlsConfig` (`caCert`, `cert`, `key`, `requestCert: true`, `rejectUnauthorized: true`) on `HttpPeerTransport` so every validator authenticates peers via campus PKI certificates.
+- **Separate Departmental Validator Keys**: Operate each of the 4 validator nodes under distinct departmental/infrastructure keys (e.g., Registrar, IT Operations, Academic Affairs, Audit) stored in non-exportable keystores/HSMs.
+- **Daily Encrypted Backups & Restore Drills**: Run `exportEncryptedBackup` daily to off-host storage and test `restoreEncryptedBackup` periodically to verify chain integrity and checkpoint alignment.
+- **External Checkpoint Publishing**: Append signed checkpoints (`CheckpointService`) to an append-only JSONL log and publish daily block hashes to an external campus notice page, repository log, or signed email digest.
 
 ## Security Notes
 
