@@ -11,6 +11,11 @@ Self-hosted, permissioned certificate blockchain core written in TypeScript for 
 - `src/repository.ts` — Async `ChainRepository` interface compatible with PostgreSQL/SQLite, `POSTGRES_SCHEMA_SQL` DDL, and an atomic `JsonFileChainRepository` adapter for persistence across restarts.
 - `src/chain.ts` — `CertificateBlockchain` managing chain initialization, reload-on-restart, block validation, certificate issuance/revocation, and off-chain verification returning `VALID`, `TAMPERED`, `REVOKED`, or `INVALID`.
 - `src/verify-phase1.ts` — End-to-end Phase 1 verification script.
+- `src/webcrypto-client.ts` — Browser/WebCrypto ECDSA P-256 non-extractable key generation (`extractable: false`), SPKI/JWK public-key export, canonical signing/verification, and signing-page CSP/origin/XSS guards.
+- `src/governance.ts` — Key registration, revocation, and lost-key recovery governance requiring `>=2` distinct active approvers, wired directly to key-revocation enforcement.
+- `src/nonce-store.ts` — Monotonic per-signer nonce tracker, `tx_id` deduplication, timestamp freshness checks, and atomic JSON snapshot persistence.
+- `src/consensus-types.ts` — Phase 3 IBFT/Tendermint-style PoA types for 4 validators (`Proposal`, `Prevote`, `Precommit`, `RoundChange`, vote-lock state, and one-vote-per-stage-per-round guard).
+- `src/verify-phase2.ts` — End-to-end Phase 2 verification script.
 
 ## Running Phase 1 Verification
 
@@ -27,6 +32,15 @@ The script verifies:
 3. Rejecting short salts, unauthorized issuers, and single-approver transactions.
 4. Reloading state from storage to simulate a node restart.
 5. Confirming the valid off-chain certificate passes (`VALID`) and mutated field/salt copies are caught (`TAMPERED`).
+
+## Running Phase 2 Verification
+
+```bash
+cd blockchain-cert-node
+npm run verify:phase2
+```
+
+Verifies non-extractable ECDSA P-256 signing/verification, CSP/origin/script-injection guards, dual-approval governance (rejecting single/duplicate approvals), immediate key revocation enforcement, lost-key recovery, monotonic nonce + replay protection across reload, and 4-validator consensus round guards.
 
 ## Security Notes
 
