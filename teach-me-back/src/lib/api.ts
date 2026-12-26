@@ -313,30 +313,30 @@ const TOPIC_PROFILES: TopicFallbackProfile[] = [
     name: "HTTP GET vs POST",
     concepts: [
       {
-        label: "GET retrieves data",
-        terms: ["get retrieves", "get fetches", "get reads", "get requests", "fetch data", "read data", "retrieve", "get is for reading"],
+        label: "safe and idempotent reads",
+        terms: ["get retrieves", "get fetches", "get reads", "get requests", "fetch data", "read data", "retrieve", "get is for reading", "idempotent", "safe", "no side effect", "doesn't change", "does not change"],
       },
       {
-        label: "POST sends or creates data",
-        terms: ["post sends", "post creates", "post submits", "create data", "submit", "modify", "send data", "post is for creating"],
+        label: "creating or updating server state",
+        terms: ["post sends", "post creates", "post submits", "create data", "submit", "create resources", "update server", "send data", "post is for creating"],
       },
       {
-        label: "URL query vs request body",
-        terms: ["query", "url", "request body", "in the body", "payload", "parameters"],
+        label: "request body vs query params",
+        terms: ["query", "url", "request body", "in the body", "payload", "parameters", "params"],
       },
       {
-        label: "safety and idempotency",
-        terms: ["idempotent", "safe", "side effect", "doesn't change", "does not change", "cacheable", "cached", "bookmark"],
+        label: "caching behavior",
+        terms: ["cacheable", "cached", "caching", "cache", "bookmark"],
       },
     ],
     contradictions: [
       {
-        pattern: /\bget\b[^.!?\n]{0,45}\b(deletes?|drops?|wipes?|destroys?|modif(?:y|ies)|mutates?)\b[^.!?\n]{0,35}\b(database|databases|server|data|state|records?)\b/i,
-        note: "HTTP GET is intended to be a safe, read-only request and should not delete or modify server state.",
+        pattern: /\bget\b[^.!?\n]{0,60}\b(deletes?|drops?|wipes?|destroys?|modif(?:y|ies)|mutates?|changes?)\b[^.!?\n]{0,40}\b(database|databases|server|data|state|records?)\b/i,
+        note: "HTTP GET is intended to be a safe, idempotent read request and should not delete or modify server state.",
       },
       {
-        pattern: /\bpost\b[^.!?\n]{0,45}\b(only\s+reads?|only\s+fetches?|only\s+retrieves?|read[- ]only|never\s+modifies?|cached\s+html)\b/i,
-        note: "HTTP POST is used to send data to the server to create or process resources, not just to read cached HTML.",
+        pattern: /\bpost\b[^.!?\n]{0,60}\b(only\s+reads?|only\s+fetches?|only\s+retrieves?|read[- ]only|never\s+modifies?|cached\s+html)\b/i,
+        note: "HTTP POST is used to send data in the request body to create or update server state, not just to read cached HTML.",
       },
     ],
     followUpQuestion: "Why is HTTP GET considered safe and idempotent while POST is generally not, and when would you choose one over the other?",
@@ -539,9 +539,16 @@ const TOPIC_PROFILES: TopicFallbackProfile[] = [
   },
 ];
 
+function normalizeTopicKey(topic: string): string {
+  return topic.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+const TOPIC_PROFILE_MAP: Record<string, TopicFallbackProfile> = Object.fromEntries(
+  TOPIC_PROFILES.map((profile) => [normalizeTopicKey(profile.name), profile]),
+);
+
 function findTopicProfile(topic: string): TopicFallbackProfile | undefined {
-  const normalized = topic.trim().toLowerCase();
-  return TOPIC_PROFILES.find((profile) => profile.name.toLowerCase() === normalized);
+  return TOPIC_PROFILE_MAP[normalizeTopicKey(topic)];
 }
 
 function isPlausibleWord(token: string): boolean {
@@ -687,11 +694,12 @@ export function buildOfflineEvaluationFallback(request: EvaluationRequest): Eval
   const hasAbsoluteClaim = /\b(always|never|only|impossible)\b/i.test(explanation);
 
   if (matchedContradiction) {
+    const allConceptLabels = concepts.map((concept) => concept.label);
     return {
-      score: Math.min(25, 14 + coveredCount * 3),
-      missing_concepts: missingConcepts,
+      score: Math.min(25, 14 + Math.min(coveredCount, 2) * 3),
+      missing_concepts: allConceptLabels,
       misconception_flag: true,
-      feedback: `${matchedContradiction.note}${missingConcepts.length > 0 ? ` Also connect your explanation to ${missingConcepts.join(", ")}.` : ""}`,
+      feedback: `${matchedContradiction.note}${allConceptLabels.length > 0 ? ` Review ${allConceptLabels.join(", ")} for ${topic}.` : ""}`,
       follow_up_question: followUpQuestion,
     };
   }

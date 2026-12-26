@@ -84,8 +84,10 @@ export default function Home() {
 
   function handleSelectTopic(selectedTopic: string) {
     setTopic(selectedTopic);
+    setEvaluation(null);
     setError(null);
     setOfflineWarning(null);
+    setIsOfflineFallback(false);
     setFollowUpAnswer("");
     setFollowUpResult(null);
     setFollowUpError(null);
@@ -348,8 +350,18 @@ export default function Home() {
                     <h2 className="mt-1 text-2xl font-bold">{topic.trim()}</h2>
                   </div>
                   <div className="flex flex-col items-end gap-2">
-                    <span className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-300 ${evaluation.misconception_flag ? "bg-[var(--color-accent)]/25 text-[var(--color-fg)]" : "bg-[var(--color-secondary)]/20 text-[var(--color-fg)]"}`}>
-                      {evaluation.misconception_flag ? "Misconception found" : "On the right track"}
+                    <span
+                      className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-300 ${
+                        evaluation.misconception_flag || (followUpResult ? followUpResult.updated_score : evaluation.score) <= 20
+                          ? "bg-[var(--color-accent)]/25 text-[var(--color-fg)]"
+                          : "bg-[var(--color-secondary)]/20 text-[var(--color-fg)]"
+                      }`}
+                    >
+                      {evaluation.misconception_flag
+                        ? "Misconception found"
+                        : (followUpResult ? followUpResult.updated_score : evaluation.score) <= 20
+                          ? "Needs more detail"
+                          : "On the right track"}
                     </span>
                     {previousSnapshot && (
                       <button
