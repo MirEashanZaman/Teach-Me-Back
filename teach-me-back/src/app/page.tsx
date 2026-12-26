@@ -56,7 +56,7 @@ interface LearningSnapshot {
 }
 
 export default function Home() {
-  const [topic, setTopic] = useState("Binary Search");
+  const [topic, setTopic] = useState("");
   const [explanation, setExplanation] = useState("");
   const [evaluation, setEvaluation] = useState<EvaluationResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -221,13 +221,19 @@ export default function Home() {
                     id="topic-select"
                     name="topicSelect"
                     value={topic}
+                    required
                     onChange={(event) => handleSelectTopic(event.target.value)}
-                    className="h-12 cursor-pointer rounded-xl border border-[var(--color-border)] bg-white px-4 text-base font-normal text-[var(--color-fg)] outline-none transition focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20"
+                    className={`h-12 cursor-pointer rounded-xl border border-[var(--color-border)] bg-white px-4 text-base font-normal outline-none transition focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20 ${
+                      topic ? "text-[var(--color-fg)]" : "text-[var(--color-muted-fg)]"
+                    }`}
                   >
+                    <option value="" disabled>
+                      Select topic
+                    </option>
                     {topicGroups.map((group) => (
                       <optgroup key={group.label} label={group.label}>
                         {group.topics.map((item) => (
-                          <option key={item} value={item}>
+                          <option key={item} value={item} className="text-[var(--color-fg)]">
                             {item}
                           </option>
                         ))}
@@ -248,7 +254,7 @@ export default function Home() {
                   required
                   aria-readonly="true"
                   className="h-12 cursor-default rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-4 text-base font-medium text-[var(--color-fg)] outline-none transition focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20"
-                  placeholder="Select a topic above"
+                  placeholder="Select topic"
                 />
               </label>
 
