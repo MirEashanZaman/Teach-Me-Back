@@ -16,6 +16,10 @@ Self-hosted, permissioned certificate blockchain core written in TypeScript for 
 - `src/nonce-store.ts` — Monotonic per-signer nonce tracker, `tx_id` deduplication, timestamp freshness checks, and atomic JSON snapshot persistence.
 - `src/consensus-types.ts` — Phase 3 IBFT/Tendermint-style PoA types for 4 validators (`Proposal`, `Prevote`, `Precommit`, `RoundChange`, vote-lock state, and one-vote-per-stage-per-round guard).
 - `src/verify-phase2.ts` — End-to-end Phase 2 verification script.
+- `src/consensus-engine.ts` — 4-validator IBFT/Tendermint-style PoA consensus state machine (`Proposal -> Prevote -> Precommit -> Commit`) with round-robin proposer `(height + round) % 4`, vote locking, `RoundChange` advancement, and double-vote rejection.
+- `src/peer-transport.ts` — Authenticated HTTP/HTTPS peer sync endpoints (`/consensus/proposal`, `/consensus/prevote`, `/consensus/precommit`, `/consensus/round-change`, `/chain/status`, `/chain/blocks`) with mTLS configuration (`caCert`, `cert`, `key`, `requestCert`, `rejectUnauthorized`) plus a deterministic in-process mock transport for testing.
+- `src/node.ts` — `CertificateNode` runtime combining blockchain persistence, governance revocation checks, nonce/replay protection, consensus engine, and peer catch-up sync.
+- `src/verify-phase3.ts` — End-to-end Phase 3 4-validator consensus and sync verification script.
 
 ## Running Phase 1 Verification
 
@@ -41,6 +45,15 @@ npm run verify:phase2
 ```
 
 Verifies non-extractable ECDSA P-256 signing/verification, CSP/origin/script-injection guards, dual-approval governance (rejecting single/duplicate approvals), immediate key revocation enforcement, lost-key recovery, monotonic nonce + replay protection across reload, and 4-validator consensus round guards.
+
+## Running Phase 3 Verification
+
+```bash
+cd blockchain-cert-node
+npm run verify:phase3
+```
+
+Spins up 4 validators over the deterministic in-process transport and verifies 4/4 finalization, 3/4 quorum with 1 validator offline, safe pause with 2 validators offline, timeout -> `RoundChange` recovery, double-vote/equivocation rejection, and missed-block catch-up sync when an offline validator rejoins.
 
 ## Security Notes
 
