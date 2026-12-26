@@ -654,7 +654,7 @@ export default function Home() {
           </aside>
         </section>
 
-        <footer className="border-t border-[var(--color-border)] pt-4 text-xs text-[var(--color-muted)]">
+        <footer className="border-t border-[var(--color-border)] pt-4 text-center text-xs text-[var(--color-muted)]">
           Explain it, check what is missing, revise it
         </footer>
       </div>
