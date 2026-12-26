@@ -13,6 +13,7 @@ export interface GovernanceRequestBody {
   key_id: string;
   public_key_pem?: string;
   replaced_key_id?: string;
+  effective_height?: number;
   reason: string;
   requested_at: string;
 }
@@ -41,6 +42,9 @@ export function extractGovernanceBody(proposal: GovernanceProposal): GovernanceR
   if (proposal.replaced_key_id !== undefined) {
     body.replaced_key_id = proposal.replaced_key_id;
   }
+  if (proposal.effective_height !== undefined) {
+    body.effective_height = proposal.effective_height;
+  }
   return body;
 }
 
@@ -58,11 +62,21 @@ export function signGovernanceProposal(
 }
 
 export class GovernanceRegistryState implements KeyRevocationHook {
+  private readonly genesisRegistry: GenesisRegistry;
   private registry: GenesisRegistry;
   private readonly appliedRequestIds: Set<string>;
   private readonly history: GovernanceProposal[];
+  private readonly revokedAtHeight: Map<string, number>;
 
   constructor(initialRegistry: GenesisRegistry) {
+    this.genesisRegistry = {
+      network_id: initialRegistry.network_id,
+      validator_public_keys: { ...initialRegistry.validator_public_keys },
+      issuer_public_keys: { ...initialRegistry.issuer_public_keys },
+      approver_public_keys: { ...initialRegistry.approver_public_keys },
+      required_approvals: Math.max(2, initialRegistry.required_approvals),
+      revoked_key_ids: [...initialRegistry.revoked_key_ids],
+    };
     this.registry = {
       network_id: initialRegistry.network_id,
       validator_public_keys: { ...initialRegistry.validator_public_keys },
@@ -73,6 +87,21 @@ export class GovernanceRegistryState implements KeyRevocationHook {
     };
     this.appliedRequestIds = new Set<string>();
     this.history = [];
+    this.revokedAtHeight = new Map<string, number>();
+    for (const revokedId of initialRegistry.revoked_key_ids) {
+      this.revokedAtHeight.set(revokedId, 0);
+    }
+  }
+
+  static replayFromGenesis(
+    genesisRegistry: GenesisRegistry,
+    history: readonly GovernanceProposal[],
+  ): GovernanceRegistryState {
+    const state = new GovernanceRegistryState(genesisRegistry);
+    for (const proposal of history) {
+      state.applyProposal(proposal);
+    }
+    return state;
   }
 
   private getRoleMap(role: KeyRole): Record<string, string> {
@@ -87,6 +116,53 @@ export class GovernanceRegistryState implements KeyRevocationHook {
 
   isKeyRevoked(keyId: string): boolean {
     return this.registry.revoked_key_ids.includes(keyId);
+  }
+
+  isKeyRevokedAtHeight(keyId: string, blockHeight: number): boolean {
+    const revokedHeight = this.revokedAtHeight.get(keyId);
+    if (revokedHeight === undefined) {
+      return false;
+    }
+    return blockHeight >= revokedHeight;
+  }
+
+  getRegistryAtHeight(blockHeight: number): GenesisRegistry {
+    const snapshot: GenesisRegistry = {
+      network_id: this.genesisRegistry.network_id,
+      validator_public_keys: { ...this.genesisRegistry.validator_public_keys },
+      issuer_public_keys: { ...this.genesisRegistry.issuer_public_keys },
+      approver_public_keys: { ...this.genesisRegistry.approver_public_keys },
+      required_approvals: this.genesisRegistry.required_approvals,
+      revoked_key_ids: [...this.genesisRegistry.revoked_key_ids],
+    };
+
+    for (const proposal of this.history) {
+      const effectiveHeight = proposal.effective_height ?? 0;
+      if (effectiveHeight > blockHeight) {
+        continue;
+      }
+      const roleMap =
+        proposal.role === "VALIDATOR"
+          ? snapshot.validator_public_keys
+          : proposal.role === "ISSUER"
+            ? snapshot.issuer_public_keys
+            : snapshot.approver_public_keys;
+
+      if (proposal.action === "REGISTER_KEY" && proposal.public_key_pem) {
+        roleMap[proposal.key_id] = proposal.public_key_pem;
+      } else if (proposal.action === "REVOKE_KEY") {
+        if (!snapshot.revoked_key_ids.includes(proposal.key_id)) {
+          snapshot.revoked_key_ids.push(proposal.key_id);
+        }
+      } else if (proposal.action === "RECOVER_KEY" && proposal.replaced_key_id && proposal.public_key_pem) {
+        if (!snapshot.revoked_key_ids.includes(proposal.replaced_key_id)) {
+          snapshot.revoked_key_ids.push(proposal.replaced_key_id);
+        }
+        roleMap[proposal.key_id] = proposal.public_key_pem;
+      }
+    }
+
+    return snapshot;
   }
 
   isKeyActive(role: KeyRole, keyId: string): boolean {
@@ -192,6 +268,7 @@ export class GovernanceRegistryState implements KeyRevocationHook {
       }
       if (!this.isKeyRevoked(proposal.key_id)) {
         this.registry.revoked_key_ids.push(proposal.key_id);
+        this.revokedAtHeight.set(proposal.key_id, proposal.effective_height ?? 0);
       }
     } else if (proposal.action === "RECOVER_KEY") {
       if (!proposal.replaced_key_id || !roleMap[proposal.replaced_key_id]) {
@@ -205,6 +282,7 @@ export class GovernanceRegistryState implements KeyRevocationHook {
       }
       if (!this.isKeyRevoked(proposal.replaced_key_id)) {
         this.registry.revoked_key_ids.push(proposal.replaced_key_id);
+        this.revokedAtHeight.set(proposal.replaced_key_id, proposal.effective_height ?? 0);
       }
       roleMap[proposal.key_id] = proposal.public_key_pem;
     }

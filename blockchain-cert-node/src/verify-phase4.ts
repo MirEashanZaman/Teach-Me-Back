@@ -102,12 +102,13 @@ async function runPhase4Verification(): Promise<void> {
       tempPaths.push(chainPath, noncePath);
 
       const governance = new GovernanceRegistryState(genesisRegistry);
+      const nonceStore = NonceStore.loadFromFile(noncePath);
       const blockchain = await CertificateBlockchain.initialize(
         new JsonFileChainRepository(chainPath),
         genesisBlock,
         governance,
+        nonceStore,
       );
-      const nonceStore = NonceStore.loadFromFile(noncePath);
       const node = new CertificateNode({
         validatorId,
         validatorPrivateKeyPem: validatorKeys[validatorId].privateKeyPem,

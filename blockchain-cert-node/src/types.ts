@@ -23,6 +23,7 @@ export interface TransactionBody {
   record_id: string;
   certificate_hash: string;
   issuer_id: string;
+  nonce: number;
   revocation_reason?: string;
 }
 

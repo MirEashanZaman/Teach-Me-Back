@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type {
@@ -26,6 +27,7 @@ CREATE TABLE IF NOT EXISTS transactions (
   record_id TEXT NOT NULL,
   certificate_hash TEXT NOT NULL,
   issuer_id TEXT NOT NULL,
+  nonce INTEGER NOT NULL,
   issuer_signature TEXT NOT NULL,
   approvals_json TEXT NOT NULL,
   revocation_reason TEXT
@@ -86,8 +88,8 @@ export class JsonFileChainRepository implements ChainRepository {
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true });
     }
-    const tempPath = `${this.filePath}.${process.pid}.tmp`;
-    writeFileSync(tempPath, JSON.stringify(state, null, 2), "utf8");
+    const tempPath = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(state, null, 2), { encoding: "utf8", mode: 0o600 });
     renameSync(tempPath, this.filePath);
   }
 

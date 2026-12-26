@@ -171,10 +171,29 @@ export async function verifyCanonicalSignatureEcdsa(
 }
 
 export function buildSigningPageCspHeader(policy: SigningPageSecurityPolicy): string {
+  if (policy.scriptNonce !== undefined && !/^[A-Za-z0-9+/=_-]{16,128}$/.test(policy.scriptNonce)) {
+    throw new Error("Invalid CSP scriptNonce format.");
+  }
+  const validatedConnectSrc: string[] = [];
+  for (const src of policy.connectSrc) {
+    if (/[;\r\n\s]/.test(src)) {
+      throw new Error(`Invalid CSP connectSrc entry "${src}".`);
+    }
+    let parsed: URL;
+    try {
+      parsed = new URL(src);
+    } catch {
+      throw new Error(`CSP connectSrc entry "${src}" must be a valid https:// origin.`);
+    }
+    if (parsed.protocol !== "https:" || parsed.origin !== src) {
+      throw new Error(`CSP connectSrc entry "${src}" must be a strict https:// origin.`);
+    }
+    validatedConnectSrc.push(parsed.origin);
+  }
   const scriptSrc = policy.scriptNonce
     ? `'self' 'nonce-${policy.scriptNonce}'`
     : "'self'";
-  const connectSources = policy.connectSrc.length > 0 ? policy.connectSrc.join(" ") : "'self'";
+  const connectSources = validatedConnectSrc.length > 0 ? validatedConnectSrc.join(" ") : "'self'";
   return [
     "default-src 'none'",
     `script-src ${scriptSrc}`,
@@ -203,7 +222,10 @@ export function assertCleanSigningInput(value: string, fieldName: string): void 
   if (/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(value)) {
     throw new Error(`Field "${fieldName}" contains forbidden control characters.`);
   }
-  if (/<\s*\/?\s*script\b|javascript:|data:\s*text\/html|\bon[a-z]+\s*=/i.test(value)) {
+  if (/[<>]/.test(value)) {
+    throw new Error(`Field "${fieldName}" contains forbidden angle-bracket markup.`);
+  }
+  if (/javascript:|data:\s*text\/html|\bon[a-z]+\s*=/i.test(value)) {
     throw new Error(`Field "${fieldName}" contains forbidden script-injection markup.`);
   }
 }

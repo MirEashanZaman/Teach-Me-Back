@@ -66,10 +66,27 @@ async function runPhase2Verification(): Promise<void> {
     const cspHeader = buildSigningPageCspHeader({
       allowedOrigins: ["https://sign.university.edu"],
       connectSrc: ["https://node1.university.edu"],
-      scriptNonce: "nonce123",
+      scriptNonce: "nonce1234567890abcdef",
     });
     assert.ok(cspHeader.includes("default-src 'none'"));
     assert.ok(cspHeader.includes("frame-ancestors 'none'"));
+    assert.throws(
+      () =>
+        buildSigningPageCspHeader({
+          allowedOrigins: ["https://sign.university.edu"],
+          connectSrc: ["http://insecure.university.edu"],
+        }),
+      /strict https:\/\//,
+    );
+    assert.throws(
+      () =>
+        buildSigningPageCspHeader({
+          allowedOrigins: ["https://sign.university.edu"],
+          connectSrc: ["https://node1.university.edu"],
+          scriptNonce: "bad;script-src *",
+        }),
+      /Invalid CSP scriptNonce/,
+    );
     assert.ok(SIGNING_PAGE_SECURITY_CHECKLIST.length >= 4);
     assertTrustedSigningOrigin("https://sign.university.edu", ["https://sign.university.edu"]);
     assert.throws(
@@ -79,7 +96,7 @@ async function runPhase2Verification(): Promise<void> {
     assertCleanSigningInput("Bachelor of Science in Computer Science", "program");
     assert.throws(
       () => assertCleanSigningInput("<script>alert(1)</script>", "program"),
-      /script-injection/,
+      /angle-bracket markup/,
     );
 
     const validatorKey = generateEd25519KeyPair();

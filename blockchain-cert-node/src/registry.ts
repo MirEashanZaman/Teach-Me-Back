@@ -13,6 +13,8 @@ export const GENESIS_PREVIOUS_HASH = "0".repeat(64);
 
 export interface KeyRevocationHook {
   isKeyRevoked(keyId: string): boolean;
+  isKeyRevokedAtHeight?(keyId: string, blockHeight: number): boolean;
+  getRegistryAtHeight?(blockHeight: number): GenesisRegistry;
 }
 
 export interface AuthorityCheckResult {
@@ -28,6 +30,7 @@ export function extractTransactionBody(tx: Transaction): TransactionBody {
     record_id: tx.record_id,
     certificate_hash: tx.certificate_hash,
     issuer_id: tx.issuer_id,
+    nonce: tx.nonce,
   };
   if (tx.revocation_reason !== undefined) {
     body.revocation_reason = tx.revocation_reason;
@@ -53,11 +56,18 @@ export function isKeyRevoked(
   registry: GenesisRegistry,
   keyId: string,
   revocationHook?: KeyRevocationHook,
+  blockHeight?: number,
 ): boolean {
   if (registry.revoked_key_ids.includes(keyId)) {
     return true;
   }
-  return revocationHook ? revocationHook.isKeyRevoked(keyId) : false;
+  if (!revocationHook) {
+    return false;
+  }
+  if (blockHeight !== undefined && revocationHook.isKeyRevokedAtHeight) {
+    return revocationHook.isKeyRevokedAtHeight(keyId, blockHeight);
+  }
+  return revocationHook.isKeyRevoked(keyId);
 }
 
 export function verifyValidatorAuthority(
@@ -66,12 +76,17 @@ export function verifyValidatorAuthority(
   blockBody: BlockHeaderBody,
   signatureHex: string,
   revocationHook?: KeyRevocationHook,
+  blockHeight?: number,
 ): AuthorityCheckResult {
-  const publicKey = registry.validator_public_keys[validatorId];
+  const effectiveRegistry =
+    blockHeight !== undefined && revocationHook?.getRegistryAtHeight
+      ? revocationHook.getRegistryAtHeight(blockHeight)
+      : registry;
+  const publicKey = effectiveRegistry.validator_public_keys[validatorId];
   if (!publicKey) {
     return { authorized: false, reason: `Unknown validator "${validatorId}".` };
   }
-  if (isKeyRevoked(registry, validatorId, revocationHook)) {
+  if (isKeyRevoked(effectiveRegistry, validatorId, revocationHook, blockHeight)) {
     return { authorized: false, reason: `Validator key "${validatorId}" is revoked.` };
   }
   if (!verifyCanonicalSignature(blockBody, signatureHex, publicKey)) {
@@ -86,12 +101,17 @@ export function verifyIssuerAuthority(
   txBody: TransactionBody,
   signatureHex: string,
   revocationHook?: KeyRevocationHook,
+  blockHeight?: number,
 ): AuthorityCheckResult {
-  const publicKey = registry.issuer_public_keys[issuerId];
+  const effectiveRegistry =
+    blockHeight !== undefined && revocationHook?.getRegistryAtHeight
+      ? revocationHook.getRegistryAtHeight(blockHeight)
+      : registry;
+  const publicKey = effectiveRegistry.issuer_public_keys[issuerId];
   if (!publicKey) {
     return { authorized: false, reason: `Unknown issuer "${issuerId}".` };
   }
-  if (isKeyRevoked(registry, issuerId, revocationHook)) {
+  if (isKeyRevoked(effectiveRegistry, issuerId, revocationHook, blockHeight)) {
     return { authorized: false, reason: `Issuer key "${issuerId}" is revoked.` };
   }
   if (!verifyCanonicalSignature(txBody, signatureHex, publicKey)) {
@@ -105,8 +125,13 @@ export function verifyDualApprovals(
   approvals: ApprovalSignature[],
   txBody: TransactionBody,
   revocationHook?: KeyRevocationHook,
+  blockHeight?: number,
 ): AuthorityCheckResult {
-  const required = Math.max(2, registry.required_approvals);
+  const effectiveRegistry =
+    blockHeight !== undefined && revocationHook?.getRegistryAtHeight
+      ? revocationHook.getRegistryAtHeight(blockHeight)
+      : registry;
+  const required = Math.max(2, effectiveRegistry.required_approvals);
   const seenApprovers = new Set<string>();
   let validCount = 0;
 
@@ -117,14 +142,14 @@ export function verifyDualApprovals(
         reason: `Duplicate approval from "${approval.approver_id}".`,
       };
     }
-    const publicKey = registry.approver_public_keys[approval.approver_id];
+    const publicKey = effectiveRegistry.approver_public_keys[approval.approver_id];
     if (!publicKey) {
       return {
         authorized: false,
         reason: `Unknown approver "${approval.approver_id}".`,
       };
     }
-    if (isKeyRevoked(registry, approval.approver_id, revocationHook)) {
+    if (isKeyRevoked(effectiveRegistry, approval.approver_id, revocationHook, blockHeight)) {
       return {
         authorized: false,
         reason: `Approver key "${approval.approver_id}" is revoked.`,
@@ -154,6 +179,7 @@ export function verifyTransactionAuthority(
   registry: GenesisRegistry,
   transaction: Transaction,
   revocationHook?: KeyRevocationHook,
+  blockHeight?: number,
 ): AuthorityCheckResult {
   const txBody = extractTransactionBody(transaction);
   const issuerCheck = verifyIssuerAuthority(
@@ -162,11 +188,12 @@ export function verifyTransactionAuthority(
     txBody,
     transaction.issuer_signature,
     revocationHook,
+    blockHeight,
   );
   if (!issuerCheck.authorized) {
     return issuerCheck;
   }
-  return verifyDualApprovals(registry, transaction.approvals, txBody, revocationHook);
+  return verifyDualApprovals(registry, transaction.approvals, txBody, revocationHook, blockHeight);
 }
 
 export function createGenesisBlock(

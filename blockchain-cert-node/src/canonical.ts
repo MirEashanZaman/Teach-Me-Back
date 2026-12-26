@@ -89,7 +89,7 @@ export function hashCertificatePayload(input: CertificateHashInput): string {
     program: input.program,
     issue_date: input.issue_date,
     issuer_id: input.issuer_id,
-    salt_hex: input.salt_hex,
+    salt_hex: input.salt_hex.toLowerCase(),
   };
   return sha256Hex(canonicalSerialize(canonicalPayload));
 }

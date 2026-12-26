@@ -1,5 +1,6 @@
 import { createServer as createHttpServer, request as httpRequest, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createServer as createHttpsServer, request as httpsRequest, type Server as HttpsServer } from "node:https";
+import type { TLSSocket } from "node:tls";
 import type {
   PrecommitMessage,
   PrevoteMessage,
@@ -7,6 +8,9 @@ import type {
   RoundChangeMessage,
 } from "./consensus-types.ts";
 import type { Block } from "./types.ts";
+
+export const MAX_REQUEST_BODY_BYTES = 1024 * 1024;
+export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface PeerChainStatus {
   validator_id: string;
@@ -24,8 +28,9 @@ export interface MtlsConfig {
   caCert: string | Buffer;
   cert: string | Buffer;
   key: string | Buffer;
-  requestCert: boolean;
-  rejectUnauthorized: boolean;
+  requestCert: true;
+  rejectUnauthorized: true;
+  peerCertFingerprints?: Record<string, string>;
 }
 
 export interface PeerMessageHandler {
@@ -47,12 +52,52 @@ export interface PeerTransport {
   fetchPeerBlocks(peerId: string, fromIndex: number): Promise<Block[]>;
 }
 
-function readRequestBody(req: IncomingMessage): Promise<string> {
+function readRequestBody(
+  req: IncomingMessage,
+  maxBytes: number = MAX_REQUEST_BODY_BYTES,
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
-    req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    req.on("error", reject);
+    let totalBytes = 0;
+    let settled = false;
+
+    const timer = setTimeout(() => {
+      if (!settled) {
+        settled = true;
+        req.destroy();
+        reject(new Error("Request body timed out."));
+      }
+    }, timeoutMs);
+
+    req.on("data", (chunk: Buffer) => {
+      if (settled) {
+        return;
+      }
+      totalBytes += chunk.byteLength;
+      if (totalBytes > maxBytes) {
+        settled = true;
+        clearTimeout(timer);
+        req.destroy();
+        reject(new Error(`Request body exceeds limit of ${maxBytes} bytes.`));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(Buffer.concat(chunks).toString("utf8"));
+      }
+    });
+    req.on("error", (err) => {
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(err);
+      }
+    });
   });
 }
 
@@ -72,6 +117,17 @@ export class HttpPeerTransport implements PeerTransport {
   private server: HttpServer | HttpsServer | null;
 
   constructor(selfId: string, peers: PeerEndpoint[], mtls?: MtlsConfig) {
+    if (mtls) {
+      if (!mtls.requestCert || !mtls.rejectUnauthorized) {
+        throw new Error("mTLS requires requestCert: true and rejectUnauthorized: true.");
+      }
+      for (const peer of peers) {
+        const parsed = new URL(peer.base_url);
+        if (parsed.protocol !== "https:") {
+          throw new Error(`Peer "${peer.validator_id}" must use https:// when mTLS is enabled.`);
+        }
+      }
+    }
     this.selfId = selfId;
     this.peers = new Map(
       peers
@@ -82,6 +138,32 @@ export class HttpPeerTransport implements PeerTransport {
     this.server = null;
   }
 
+  private verifyIncomingPeerCertificate(req: IncomingMessage): void {
+    if (!this.mtls) {
+      return;
+    }
+    const tlsSocket = req.socket as TLSSocket;
+    if (!tlsSocket.authorized) {
+      throw new Error("Unauthorized mTLS peer client certificate.");
+    }
+    const peerCert = tlsSocket.getPeerCertificate();
+    const claimedIdHeader = req.headers["x-validator-id"];
+    const claimedId = Array.isArray(claimedIdHeader) ? claimedIdHeader[0] : claimedIdHeader;
+    if (!claimedId || !peerCert || !peerCert.subject) {
+      throw new Error("Missing mTLS client certificate or X-Validator-Id header.");
+    }
+    const expectedFingerprint = this.mtls.peerCertFingerprints?.[claimedId];
+    if (expectedFingerprint) {
+      if (peerCert.fingerprint256 !== expectedFingerprint) {
+        throw new Error(`mTLS certificate fingerprint mismatch for "${claimedId}".`);
+      }
+      return;
+    }
+    if (peerCert.subject.CN !== claimedId) {
+      throw new Error(`mTLS certificate CN "${peerCert.subject.CN}" does not match X-Validator-Id "${claimedId}".`);
+    }
+  }
+
   getPeerIds(): string[] {
     return Array.from(this.peers.keys());
   }
@@ -89,6 +171,7 @@ export class HttpPeerTransport implements PeerTransport {
   async startServer(port: number, host: string, handler: PeerMessageHandler): Promise<void> {
     const listener = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
       try {
+        this.verifyIncomingPeerCertificate(req);
         const url = new URL(req.url ?? "/", `http://${req.headers.host ?? "127.0.0.1"}`);
         if (req.method === "GET" && url.pathname === "/chain/status") {
           sendJson(res, 200, handler.getChainStatus());
@@ -165,6 +248,10 @@ export class HttpPeerTransport implements PeerTransport {
       const target = new URL(urlString);
       const payload = body !== undefined ? JSON.stringify(body) : undefined;
       const isHttps = target.protocol === "https:";
+      if (this.mtls && !isHttps) {
+        reject(new Error("Refusing non-HTTPS peer request while mTLS is enabled."));
+        return;
+      }
       const headers: Record<string, string | number> = {
         "X-Validator-Id": this.selfId,
       };
@@ -196,14 +283,23 @@ export class HttpPeerTransport implements PeerTransport {
             {
               method,
               headers,
+              timeout: DEFAULT_REQUEST_TIMEOUT_MS,
               ca: this.mtls?.caCert,
               cert: this.mtls?.cert,
               key: this.mtls?.key,
-              rejectUnauthorized: this.mtls?.rejectUnauthorized ?? true,
+              rejectUnauthorized: true,
             },
             handleResponse,
           )
-        : httpRequest(target, { method, headers }, handleResponse);
+        : httpRequest(
+            target,
+            { method, headers, timeout: DEFAULT_REQUEST_TIMEOUT_MS },
+            handleResponse,
+          );
+
+      req.on("timeout", () => {
+        req.destroy(new Error("Peer request timed out."));
+      });
 
       req.on("error", reject);
       if (payload !== undefined) {

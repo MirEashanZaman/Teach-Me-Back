@@ -58,12 +58,13 @@ async function runPhase3Verification(): Promise<void> {
       tempPaths.push(chainPath, noncePath);
 
       const governance = new GovernanceRegistryState(genesisRegistry);
+      const nonceStore = NonceStore.loadFromFile(noncePath);
       const blockchain = await CertificateBlockchain.initialize(
         new JsonFileChainRepository(chainPath),
         genesisBlock,
         governance,
+        nonceStore,
       );
-      const nonceStore = NonceStore.loadFromFile(noncePath);
       const transport = network.createTransport(validatorId);
       const node = new CertificateNode({
         validatorId,
@@ -140,6 +141,7 @@ async function runPhase3Verification(): Promise<void> {
     const tx2 = proposer2.getBlockchain().buildIssueTransaction({
       tx_id: "TX-P3-0002",
       timestamp: "2026-12-26T03:04:40.000Z",
+      nonce: 2,
       payload: cert2Payload,
       issuerPrivateKeyPem: issuerKey.privateKeyPem,
       approvers: [
@@ -152,7 +154,7 @@ async function runPhase3Verification(): Promise<void> {
       {
         tx_id: tx2.tx_id,
         signer_id: tx2.issuer_id,
-        nonce: 1,
+        nonce: 2,
         timestamp: tx2.timestamp,
       },
       { nowMs },
@@ -183,7 +185,6 @@ async function runPhase3Verification(): Promise<void> {
     network.setNodeOnline("validator-2", true);
     await nodes.get("validator-2")!.handleRoundChange(rc0);
     await nodes.get("validator-2")!.handleRoundChange(rc1);
-    await nodes.get("validator-2")!.triggerRoundTimeout("2026-12-26T03:04:55.000Z");
     assert.equal(nodes.get("validator-0")!.getChainStatus().round, 1);
     assert.equal(nodes.get("validator-1")!.getChainStatus().round, 1);
     assert.equal(nodes.get("validator-2")!.getChainStatus().round, 1);
@@ -240,6 +241,7 @@ async function runPhase3Verification(): Promise<void> {
     const tx3 = proposer3.getBlockchain().buildIssueTransaction({
       tx_id: "TX-P3-0003",
       timestamp: "2026-12-26T03:04:58.000Z",
+      nonce: 3,
       payload: cert3Payload,
       issuerPrivateKeyPem: issuerKey.privateKeyPem,
       approvers: [
@@ -252,7 +254,7 @@ async function runPhase3Verification(): Promise<void> {
       {
         tx_id: tx3.tx_id,
         signer_id: tx3.issuer_id,
-        nonce: 2,
+        nonce: 3,
         timestamp: tx3.timestamp,
       },
       { nowMs },

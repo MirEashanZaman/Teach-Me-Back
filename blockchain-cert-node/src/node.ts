@@ -76,6 +76,7 @@ export class CertificateNode implements PeerMessageHandler {
         },
       },
       this.governance,
+      this.nonceStore,
     );
   }
 
@@ -110,15 +111,29 @@ export class CertificateNode implements PeerMessageHandler {
     envelope: NonceTransactionEnvelope,
     nonceOptions?: NonceValidationOptions,
   ): void {
+    if (
+      tx.tx_id !== envelope.tx_id ||
+      tx.issuer_id !== envelope.signer_id ||
+      tx.nonce !== envelope.nonce
+    ) {
+      throw new Error("Transaction envelope does not match signed transaction body.");
+    }
     const authority = verifyTransactionAuthority(
       this.blockchain.getRegistry(),
       tx,
       this.governance,
+      this.blockchain.getLatestBlock().index + 1,
     );
     if (!authority.authorized) {
       throw new Error(authority.reason ?? "Transaction failed authority check.");
     }
-    this.nonceStore.commit(envelope, nonceOptions);
+    if (this.mempool.some((queued) => queued.tx_id === tx.tx_id)) {
+      throw new Error(`Transaction "${tx.tx_id}" is already queued in mempool.`);
+    }
+    const nonceCheck = this.nonceStore.validate(envelope, nonceOptions);
+    if (!nonceCheck.valid) {
+      throw new Error(nonceCheck.reason ?? "Transaction failed nonce/replay validation.");
+    }
     this.mempool.push(tx);
   }
 

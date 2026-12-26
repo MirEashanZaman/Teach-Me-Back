@@ -43,28 +43,53 @@ export interface RestoredBackupState {
   payload: BackupPayload;
 }
 
+const BACKUP_SCRYPT_OPTIONS = {
+  N: 32768,
+  r: 8,
+  p: 1,
+  maxmem: 64 * 1024 * 1024,
+} as const;
+const MIN_BACKUP_PASSPHRASE_LENGTH = 12;
+const BACKUP_SALT_BYTES = 16;
+const BACKUP_IV_BYTES = 12;
+const BACKUP_AUTH_TAG_BYTES = 16;
+
+function buildBackupAad(meta: {
+  version: string;
+  algorithm: "aes-256-gcm";
+  kdf: "scrypt";
+  salt_hex: string;
+  iv_hex: string;
+}): Buffer {
+  return Buffer.from(canonicalSerialize(meta), "utf8");
+}
+
 export function exportEncryptedBackup(
   payload: BackupPayload,
   passphrase: string,
   outputFilePath?: string,
 ): EncryptedBackupEnvelope {
-  if (!passphrase || passphrase.length < 8) {
-    throw new Error("Backup passphrase must be at least 8 characters.");
+  if (!passphrase || passphrase.length < MIN_BACKUP_PASSPHRASE_LENGTH) {
+    throw new Error(`Backup passphrase must be at least ${MIN_BACKUP_PASSPHRASE_LENGTH} characters.`);
   }
-  const salt = randomBytes(16);
-  const iv = randomBytes(12);
-  const key = scryptSync(passphrase, salt, 32);
+  const salt = randomBytes(BACKUP_SALT_BYTES);
+  const iv = randomBytes(BACKUP_IV_BYTES);
+  const key = scryptSync(passphrase, salt, 32, BACKUP_SCRYPT_OPTIONS);
+  const meta = {
+    version: "1.0.0",
+    algorithm: "aes-256-gcm" as const,
+    kdf: "scrypt" as const,
+    salt_hex: salt.toString("hex"),
+    iv_hex: iv.toString("hex"),
+  };
   const cipher = createCipheriv("aes-256-gcm", key, iv);
+  cipher.setAAD(buildBackupAad(meta));
   const plaintext = Buffer.from(canonicalSerialize(payload), "utf8");
   const encrypted = Buffer.concat([cipher.update(plaintext), cipher.final()]);
   const authTag = cipher.getAuthTag();
 
   const envelope: EncryptedBackupEnvelope = {
-    version: "1.0.0",
-    algorithm: "aes-256-gcm",
-    kdf: "scrypt",
-    salt_hex: salt.toString("hex"),
-    iv_hex: iv.toString("hex"),
+    ...meta,
     auth_tag_hex: authTag.toString("hex"),
     ciphertext_hex: encrypted.toString("hex"),
   };
@@ -74,8 +99,8 @@ export function exportEncryptedBackup(
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true });
     }
-    const tempPath = `${outputFilePath}.${process.pid}.tmp`;
-    writeFileSync(tempPath, JSON.stringify(envelope, null, 2), "utf8");
+    const tempPath = `${outputFilePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(envelope, null, 2), { encoding: "utf8", mode: 0o600 });
     renameSync(tempPath, outputFilePath);
   }
 
@@ -99,10 +124,27 @@ export function decryptEncryptedBackup(
   const iv = Buffer.from(envelope.iv_hex, "hex");
   const authTag = Buffer.from(envelope.auth_tag_hex, "hex");
   const ciphertext = Buffer.from(envelope.ciphertext_hex, "hex");
-  const key = scryptSync(passphrase, salt, 32);
+
+  if (
+    salt.byteLength !== BACKUP_SALT_BYTES ||
+    iv.byteLength !== BACKUP_IV_BYTES ||
+    authTag.byteLength !== BACKUP_AUTH_TAG_BYTES
+  ) {
+    throw new Error("Invalid backup cryptographic parameter lengths.");
+  }
+
+  const key = scryptSync(passphrase, salt, 32, BACKUP_SCRYPT_OPTIONS);
+  const aad = buildBackupAad({
+    version: envelope.version,
+    algorithm: envelope.algorithm,
+    kdf: envelope.kdf,
+    salt_hex: envelope.salt_hex,
+    iv_hex: envelope.iv_hex,
+  });
 
   try {
     const decipher = createDecipheriv("aes-256-gcm", key, iv);
+    decipher.setAAD(aad);
     decipher.setAuthTag(authTag);
     const decrypted = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
     return JSON.parse(decrypted.toString("utf8")) as BackupPayload;
@@ -135,9 +177,17 @@ export async function restoreEncryptedBackup(
     await targetRepository.saveRevocationRecord(revocation);
   }
 
-  const governance = new GovernanceRegistryState(payload.governance_registry);
-  const blockchain = await CertificateBlockchain.load(targetRepository, governance);
+  const genesis = payload.blocks[0];
+  if (!genesis || !genesis.genesis_registry) {
+    throw new Error("Backup payload is missing genesis block with genesis_registry.");
+  }
+
+  const governance = GovernanceRegistryState.replayFromGenesis(
+    genesis.genesis_registry,
+    payload.governance_history ?? [],
+  );
   const nonceStore = NonceStore.fromSnapshot(payload.nonce_snapshot, nonceFilePath);
+  const blockchain = await CertificateBlockchain.load(targetRepository, governance, nonceStore);
 
   const checkpointToCheck = expectedCheckpoint ?? payload.latest_checkpoint;
   if (checkpointToCheck) {

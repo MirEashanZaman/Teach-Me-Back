@@ -1,5 +1,7 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import type { Transaction } from "./types.ts";
 
 export interface NonceTransactionEnvelope {
   tx_id: string;
@@ -12,6 +14,7 @@ export interface NonceValidationOptions {
   nowMs?: number;
   maxTxAgeMs?: number;
   maxClockSkewMs?: number;
+  skipTimestampCheck?: boolean;
 }
 
 export interface NonceStoreSnapshot {
@@ -105,22 +108,87 @@ export class NonceStore {
       };
     }
 
-    const parsedTimestamp = Date.parse(envelope.timestamp);
-    if (!Number.isFinite(parsedTimestamp)) {
-      return { valid: false, reason: `Invalid transaction timestamp "${envelope.timestamp}".` };
-    }
-    const nowMs = options.nowMs ?? Date.now();
-    const maxTxAgeMs = options.maxTxAgeMs ?? DEFAULT_MAX_TX_AGE_MS;
-    const maxClockSkewMs = options.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS;
+    if (!options.skipTimestampCheck) {
+      const parsedTimestamp = Date.parse(envelope.timestamp);
+      if (!Number.isFinite(parsedTimestamp)) {
+        return { valid: false, reason: `Invalid transaction timestamp "${envelope.timestamp}".` };
+      }
+      const nowMs = options.nowMs ?? Date.now();
+      const maxTxAgeMs = options.maxTxAgeMs ?? DEFAULT_MAX_TX_AGE_MS;
+      const maxClockSkewMs = options.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS;
 
-    if (nowMs - parsedTimestamp > maxTxAgeMs) {
-      return { valid: false, reason: `Expired transaction timestamp "${envelope.timestamp}".` };
-    }
-    if (parsedTimestamp - nowMs > maxClockSkewMs) {
-      return { valid: false, reason: `Future transaction timestamp "${envelope.timestamp}" exceeds allowed clock skew.` };
+      if (nowMs - parsedTimestamp > maxTxAgeMs) {
+        return { valid: false, reason: `Expired transaction timestamp "${envelope.timestamp}".` };
+      }
+      if (parsedTimestamp - nowMs > maxClockSkewMs) {
+        return { valid: false, reason: `Future transaction timestamp "${envelope.timestamp}" exceeds allowed clock skew.` };
+      }
     }
 
     return { valid: true };
+  }
+
+  validateBlockTransactions(
+    transactions: readonly Transaction[],
+    options: NonceValidationOptions = {},
+  ): NonceCheckResult {
+    const stagedNonces = new Map(this.lastNonces);
+    const stagedSeen = new Set(this.seenTxIds);
+
+    for (const tx of transactions) {
+      if (!tx.tx_id || tx.tx_id.trim().length === 0) {
+        return { valid: false, reason: "Transaction tx_id must be non-empty." };
+      }
+      if (stagedSeen.has(tx.tx_id)) {
+        return { valid: false, reason: `Duplicate or replayed tx_id "${tx.tx_id}".` };
+      }
+      if (!Number.isInteger(tx.nonce) || tx.nonce < 1) {
+        return { valid: false, reason: `Transaction "${tx.tx_id}" has invalid nonce ${tx.nonce}.` };
+      }
+      const expectedNonce = (stagedNonces.get(tx.issuer_id) ?? 0) + 1;
+      if (tx.nonce !== expectedNonce) {
+        return {
+          valid: false,
+          reason: `Invalid nonce ${tx.nonce} for "${tx.issuer_id}" in tx "${tx.tx_id}"; expected ${expectedNonce}.`,
+        };
+      }
+      if (!options.skipTimestampCheck) {
+        const parsedTimestamp = Date.parse(tx.timestamp);
+        if (!Number.isFinite(parsedTimestamp)) {
+          return { valid: false, reason: `Invalid transaction timestamp "${tx.timestamp}".` };
+        }
+        const nowMs = options.nowMs ?? Date.now();
+        const maxTxAgeMs = options.maxTxAgeMs ?? DEFAULT_MAX_TX_AGE_MS;
+        const maxClockSkewMs = options.maxClockSkewMs ?? DEFAULT_MAX_CLOCK_SKEW_MS;
+        if (nowMs - parsedTimestamp > maxTxAgeMs) {
+          return { valid: false, reason: `Expired transaction timestamp "${tx.timestamp}".` };
+        }
+        if (parsedTimestamp - nowMs > maxClockSkewMs) {
+          return { valid: false, reason: `Future transaction timestamp "${tx.timestamp}" exceeds allowed clock skew.` };
+        }
+      }
+      stagedNonces.set(tx.issuer_id, tx.nonce);
+      stagedSeen.add(tx.tx_id);
+    }
+
+    return { valid: true };
+  }
+
+  commitBlockTransactions(
+    transactions: readonly Transaction[],
+    options: NonceValidationOptions = {},
+  ): void {
+    const check = this.validateBlockTransactions(transactions, options);
+    if (!check.valid) {
+      throw new Error(check.reason ?? "Block transaction nonce validation failed.");
+    }
+    for (const tx of transactions) {
+      this.lastNonces.set(tx.issuer_id, tx.nonce);
+      this.seenTxIds.add(tx.tx_id);
+    }
+    if (transactions.length > 0) {
+      this.persistIfConfigured();
+    }
   }
 
   commit(
@@ -144,8 +212,8 @@ export class NonceStore {
     if (!existsSync(dir)) {
       mkdirSync(dir, { recursive: true });
     }
-    const tempPath = `${this.filePath}.${process.pid}.tmp`;
-    writeFileSync(tempPath, JSON.stringify(this.exportSnapshot(), null, 2), "utf8");
+    const tempPath = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+    writeFileSync(tempPath, JSON.stringify(this.exportSnapshot(), null, 2), { encoding: "utf8", mode: 0o600 });
     renameSync(tempPath, this.filePath);
   }
 }

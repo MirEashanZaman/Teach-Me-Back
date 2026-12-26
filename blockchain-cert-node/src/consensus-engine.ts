@@ -11,6 +11,7 @@ import {
   type VoteLockState,
 } from "./consensus-types.ts";
 import { signCanonicalPayload, verifyCanonicalSignature } from "./crypto.ts";
+import type { NonceStore } from "./nonce-store.ts";
 import {
   extractBlockHeaderBody,
   isKeyRevoked,
@@ -51,6 +52,7 @@ export class ConsensusEngine {
   private readonly validatorIds: readonly string[];
   private readonly registry: GenesisRegistry;
   private readonly revocationHook?: KeyRevocationHook;
+  private readonly nonceStore?: NonceStore;
   private readonly callbacks: ConsensusCallbacks;
   private readonly roundGuard: ConsensusRoundGuard;
   private readonly proposalsByRound: Map<string, ProposalMessage>;
@@ -59,10 +61,12 @@ export class ConsensusEngine {
   private readonly roundChangesByTarget: Map<string, Map<string, RoundChangeMessage>>;
   private readonly sentPrevoteRounds: Set<string>;
   private readonly sentPrecommitRounds: Set<string>;
+  private readonly sentRoundChangeTargets: Set<string>;
   private readonly committedHeights: Set<number>;
   private height: number;
   private round: number;
   private voteLock: VoteLockState;
+  private validRoundProof: PrevoteMessage[] | undefined;
 
   constructor(
     validatorId: string,
@@ -72,12 +76,14 @@ export class ConsensusEngine {
     initialHeight: number,
     callbacks: ConsensusCallbacks,
     revocationHook?: KeyRevocationHook,
+    nonceStore?: NonceStore,
   ) {
     this.validatorId = validatorId;
     this.privateKeyPem = privateKeyPem;
     this.validatorIds = validatorIds.slice();
     this.registry = registry;
     this.revocationHook = revocationHook;
+    this.nonceStore = nonceStore;
     this.callbacks = callbacks;
     this.roundGuard = new ConsensusRoundGuard();
     this.proposalsByRound = new Map();
@@ -86,6 +92,7 @@ export class ConsensusEngine {
     this.roundChangesByTarget = new Map();
     this.sentPrevoteRounds = new Set();
     this.sentPrecommitRounds = new Set();
+    this.sentRoundChangeTargets = new Set();
     this.committedHeights = new Set();
     this.height = initialHeight;
     this.round = 0;
@@ -97,6 +104,7 @@ export class ConsensusEngine {
       valid_round: null,
       valid_block_hash: null,
     };
+    this.validRoundProof = undefined;
   }
 
   getHeight(): number {
@@ -129,6 +137,7 @@ export class ConsensusEngine {
       valid_round: null,
       valid_block_hash: null,
     };
+    this.validRoundProof = undefined;
   }
 
   private verifyMessageSignature(msg: ConsensusMessage): void {
@@ -175,11 +184,58 @@ export class ConsensusEngine {
       throw new Error(validatorCheck.reason ?? "Invalid block validator signature.");
     }
     for (const tx of block.transactions) {
-      const txCheck = verifyTransactionAuthority(this.registry, tx, this.revocationHook);
+      const txCheck = verifyTransactionAuthority(
+        this.registry,
+        tx,
+        this.revocationHook,
+        expectedHeight,
+      );
       if (!txCheck.authorized) {
         throw new Error(txCheck.reason ?? `Invalid transaction "${tx.tx_id}" in proposal.`);
       }
     }
+    if (this.nonceStore) {
+      const nonceCheck = this.nonceStore.validateBlockTransactions(block.transactions, {
+        skipTimestampCheck: true,
+      });
+      if (!nonceCheck.valid) {
+        throw new Error(nonceCheck.reason ?? "Proposed block failed nonce/replay validation.");
+      }
+    }
+  }
+
+  private hasValidPrevoteQuorumProof(
+    height: number,
+    validRound: number,
+    blockHash: string,
+    proof?: PrevoteMessage[],
+  ): boolean {
+    const localBucket = this.prevotesByRoundHash.get(`${height}:${validRound}:${blockHash}`);
+    if (localBucket && hasQuorum(localBucket.size, this.validatorIds.length)) {
+      return true;
+    }
+    if (!Array.isArray(proof) || proof.length === 0) {
+      return false;
+    }
+    const verifiedSigners = new Set<string>();
+    for (const vote of proof) {
+      if (
+        vote.stage !== "PREVOTE" ||
+        vote.height !== height ||
+        vote.round !== validRound ||
+        vote.block_hash !== blockHash ||
+        verifiedSigners.has(vote.validator_id)
+      ) {
+        continue;
+      }
+      try {
+        this.verifyMessageSignature(vote);
+        verifiedSigners.add(vote.validator_id);
+      } catch {
+        continue;
+      }
+    }
+    return hasQuorum(verifiedSigners.size, this.validatorIds.length);
   }
 
   async createAndBroadcastProposal(block: Block, timestamp: string = new Date().toISOString()): Promise<ProposalMessage> {
@@ -189,7 +245,7 @@ export class ConsensusEngine {
     }
     this.validateProposedBlock(block, this.height);
 
-    const proposal = this.signMessage<ProposalMessage>({
+    const unsignedProposal: Omit<ProposalMessage, "signature_hex"> = {
       height: this.height,
       round: this.round,
       stage: "PROPOSE",
@@ -198,7 +254,12 @@ export class ConsensusEngine {
       block_hash: block.hash,
       block,
       valid_round: this.voteLock.valid_round,
-    });
+    };
+    if (this.validRoundProof && this.voteLock.valid_block_hash === block.hash) {
+      unsignedProposal.valid_round_proof = this.validRoundProof;
+    }
+
+    const proposal = this.signMessage<ProposalMessage>(unsignedProposal);
 
     await this.handleProposal(proposal);
     await this.callbacks.onBroadcastProposal(proposal);
@@ -235,7 +296,13 @@ export class ConsensusEngine {
       this.voteLock.locked_block_hash === proposal.block_hash ||
       (proposal.valid_round !== null &&
         this.voteLock.locked_round !== null &&
-        proposal.valid_round > this.voteLock.locked_round);
+        proposal.valid_round > this.voteLock.locked_round &&
+        this.hasValidPrevoteQuorumProof(
+          proposal.height,
+          proposal.valid_round,
+          proposal.block_hash,
+          proposal.valid_round_proof,
+        ));
 
     const prevote = this.signMessage<PrevoteMessage>({
       height: proposal.height,
@@ -307,6 +374,7 @@ export class ConsensusEngine {
 
     if (prevote.block_hash !== null && hasQuorum(bucket.size, this.validatorIds.length)) {
       this.sentPrecommitRounds.add(roundKey);
+      this.validRoundProof = Array.from(bucket.values());
       this.voteLock = {
         height: this.height,
         round: this.round,
@@ -357,8 +425,13 @@ export class ConsensusEngine {
     await this.tryFinalize(precommit.height, precommit.round, precommit.block_hash);
   }
 
-  async triggerRoundTimeout(timestamp: string = new Date().toISOString()): Promise<RoundChangeMessage> {
-    const targetRound = this.round + 1;
+  async triggerRoundTimeout(
+    timestamp: string = new Date().toISOString(),
+    explicitTargetRound?: number,
+  ): Promise<RoundChangeMessage> {
+    const targetRound = explicitTargetRound ?? this.round + 1;
+    const key = `${this.height}:${targetRound}`;
+    this.sentRoundChangeTargets.add(key);
     const message = this.signMessage<RoundChangeMessage>({
       height: this.height,
       round: targetRound,
@@ -393,6 +466,16 @@ export class ConsensusEngine {
       this.roundChangesByTarget.set(key, bucket);
     }
     bucket.set(message.validator_id, message);
+
+    const fPlusOne = Math.floor((this.validatorIds.length - 1) / 3) + 1;
+    if (
+      bucket.size >= fPlusOne &&
+      !this.sentRoundChangeTargets.has(key) &&
+      !hasQuorum(bucket.size, this.validatorIds.length)
+    ) {
+      await this.triggerRoundTimeout(new Date().toISOString(), message.round);
+      return this.round === message.round;
+    }
 
     if (hasQuorum(bucket.size, this.validatorIds.length)) {
       this.round = message.round;

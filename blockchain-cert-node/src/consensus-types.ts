@@ -19,6 +19,7 @@ export interface ProposalMessage extends ConsensusMessageBase {
   block_hash: string;
   block: Block;
   valid_round: number | null;
+  valid_round_proof?: PrevoteMessage[];
 }
 
 export interface PrevoteMessage extends ConsensusMessageBase {

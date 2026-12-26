@@ -1,5 +1,6 @@
 import { hashBlockBody, hashCertificatePayload } from "./canonical.ts";
 import { signCanonicalPayload } from "./crypto.ts";
+import type { NonceStore } from "./nonce-store.ts";
 import {
   extractBlockHeaderBody,
   GENESIS_PREVIOUS_HASH,
@@ -25,6 +26,7 @@ import type {
 export interface SignedTransactionInput {
   tx_id: string;
   timestamp: string;
+  nonce?: number;
   payload: CertificateHashInput;
   issuerPrivateKeyPem: string;
   approvers: Array<{ approver_id: string; privateKeyPem: string }>;
@@ -33,6 +35,7 @@ export interface SignedTransactionInput {
 export class CertificateBlockchain {
   private readonly repository: ChainRepository;
   private readonly revocationHook?: KeyRevocationHook;
+  private readonly nonceStore?: NonceStore;
   private blocks: Block[];
   private registry: GenesisRegistry;
 
@@ -41,17 +44,20 @@ export class CertificateBlockchain {
     blocks: Block[],
     registry: GenesisRegistry,
     revocationHook?: KeyRevocationHook,
+    nonceStore?: NonceStore,
   ) {
     this.repository = repository;
     this.blocks = blocks;
     this.registry = registry;
     this.revocationHook = revocationHook;
+    this.nonceStore = nonceStore;
   }
 
   static async initialize(
     repository: ChainRepository,
     genesisBlock: Block,
     revocationHook?: KeyRevocationHook,
+    nonceStore?: NonceStore,
   ): Promise<CertificateBlockchain> {
     const existing = await repository.getBlocks();
     if (existing.length > 0) {
@@ -70,6 +76,7 @@ export class CertificateBlockchain {
       extractBlockHeaderBody(genesisBlock),
       genesisBlock.validator_signature,
       revocationHook,
+      0,
     );
     if (!validatorCheck.authorized) {
       throw new Error(validatorCheck.reason ?? "Genesis validator signature invalid.");
@@ -81,12 +88,14 @@ export class CertificateBlockchain {
       [genesisBlock],
       genesisBlock.genesis_registry,
       revocationHook,
+      nonceStore,
     );
   }
 
   static async load(
     repository: ChainRepository,
     revocationHook?: KeyRevocationHook,
+    nonceStore?: NonceStore,
   ): Promise<CertificateBlockchain> {
     const blocks = await repository.getBlocks();
     if (blocks.length === 0) {
@@ -101,6 +110,7 @@ export class CertificateBlockchain {
       blocks,
       genesis.genesis_registry,
       revocationHook,
+      nonceStore,
     );
     const validation = chain.validateChain();
     if (!validation.valid) {
@@ -121,6 +131,21 @@ export class CertificateBlockchain {
     return this.registry;
   }
 
+  private nextExpectedNonce(issuerId: string): number {
+    if (this.nonceStore) {
+      return this.nonceStore.getLastNonce(issuerId) + 1;
+    }
+    let maxNonce = 0;
+    for (const block of this.blocks) {
+      for (const tx of block.transactions) {
+        if (tx.issuer_id === issuerId && tx.nonce > maxNonce) {
+          maxNonce = tx.nonce;
+        }
+      }
+    }
+    return maxNonce + 1;
+  }
+
   buildIssueTransaction(input: SignedTransactionInput): Transaction {
     const certificateHash = hashCertificatePayload(input.payload);
     const body: TransactionBody = {
@@ -130,6 +155,7 @@ export class CertificateBlockchain {
       record_id: input.payload.record_id,
       certificate_hash: certificateHash,
       issuer_id: input.payload.issuer_id,
+      nonce: input.nonce ?? this.nextExpectedNonce(input.payload.issuer_id),
     };
     const issuer_signature = signCanonicalPayload(body, input.issuerPrivateKeyPem);
     const approvals: ApprovalSignature[] = input.approvers.map((approver) => ({
@@ -187,20 +213,60 @@ export class CertificateBlockchain {
       extractBlockHeaderBody(block),
       block.validator_signature,
       this.revocationHook,
+      block.index,
     );
     if (!validatorCheck.authorized) {
       throw new Error(validatorCheck.reason ?? "Unauthorized block validator.");
     }
 
     for (const tx of block.transactions) {
-      const txAuth = verifyTransactionAuthority(this.registry, tx, this.revocationHook);
+      const txAuth = verifyTransactionAuthority(
+        this.registry,
+        tx,
+        this.revocationHook,
+        block.index,
+      );
       if (!txAuth.authorized) {
         throw new Error(txAuth.reason ?? `Unauthorized transaction "${tx.tx_id}".`);
       }
     }
 
+    if (this.nonceStore) {
+      const nonceCheck = this.nonceStore.validateBlockTransactions(block.transactions, {
+        skipTimestampCheck: true,
+      });
+      if (!nonceCheck.valid) {
+        throw new Error(nonceCheck.reason ?? "Block failed nonce/replay validation.");
+      }
+    } else {
+      const seenTxIds = new Set<string>();
+      const lastNonces = new Map<string, number>();
+      for (const existingBlock of this.blocks) {
+        for (const existingTx of existingBlock.transactions) {
+          seenTxIds.add(existingTx.tx_id);
+          lastNonces.set(existingTx.issuer_id, existingTx.nonce);
+        }
+      }
+      for (const tx of block.transactions) {
+        if (seenTxIds.has(tx.tx_id)) {
+          throw new Error(`Duplicate or replayed tx_id "${tx.tx_id}".`);
+        }
+        const expected = (lastNonces.get(tx.issuer_id) ?? 0) + 1;
+        if (!Number.isInteger(tx.nonce) || tx.nonce !== expected) {
+          throw new Error(`Invalid nonce ${tx.nonce} for "${tx.issuer_id}"; expected ${expected}.`);
+        }
+        seenTxIds.add(tx.tx_id);
+        lastNonces.set(tx.issuer_id, tx.nonce);
+      }
+    }
+
     await this.repository.appendBlock(block);
     this.blocks.push(block);
+    if (this.nonceStore) {
+      this.nonceStore.commitBlockTransactions(block.transactions, {
+        skipTimestampCheck: true,
+      });
+    }
   }
 
   async issueCertificate(
@@ -250,6 +316,7 @@ export class CertificateBlockchain {
       record_id: recordId,
       certificate_hash: certificateHash,
       issuer_id: issuerId,
+      nonce: this.nextExpectedNonce(issuerId),
       revocation_reason: reason,
     };
     const transaction: Transaction = {
@@ -292,6 +359,9 @@ export class CertificateBlockchain {
       return { valid: false, reasons };
     }
 
+    const seenTxIds = new Set<string>();
+    const lastNonces = new Map<string, number>();
+
     for (let i = 0; i < this.blocks.length; i += 1) {
       const block = this.blocks[i];
       if (block.index !== i) {
@@ -310,6 +380,7 @@ export class CertificateBlockchain {
         extractBlockHeaderBody(block),
         block.validator_signature,
         this.revocationHook,
+        block.index,
       );
       if (!validatorCheck.authorized) {
         reasons.push(`Block ${block.index}: ${validatorCheck.reason ?? "Invalid validator."}`);
@@ -319,10 +390,22 @@ export class CertificateBlockchain {
           genesis.genesis_registry,
           tx,
           this.revocationHook,
+          block.index,
         );
         if (!txCheck.authorized) {
           reasons.push(`Block ${block.index} tx ${tx.tx_id}: ${txCheck.reason ?? "Invalid transaction."}`);
         }
+        if (seenTxIds.has(tx.tx_id)) {
+          reasons.push(`Block ${block.index} tx ${tx.tx_id}: duplicate or replayed tx_id.`);
+        }
+        const expectedNonce = (lastNonces.get(tx.issuer_id) ?? 0) + 1;
+        if (!Number.isInteger(tx.nonce) || tx.nonce !== expectedNonce) {
+          reasons.push(
+            `Block ${block.index} tx ${tx.tx_id}: invalid nonce ${tx.nonce} for "${tx.issuer_id}", expected ${expectedNonce}.`,
+          );
+        }
+        seenTxIds.add(tx.tx_id);
+        lastNonces.set(tx.issuer_id, tx.nonce);
       }
     }
 
