@@ -1,0 +1,74 @@
+name: Phase 6 Live PostgreSQL 16 Validation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  phase6-pg16:
+    runs-on: ubuntu-latest
+    env:
+      PHASE6_REQUIRE_PG: "1"
+      PHASE6_PG_URLS: "postgres://certnode_v0:certnode_v0_phase6_isolated@127.0.0.1:54320/cert_validator_0,postgres://certnode_v1:certnode_v1_phase6_isolated@127.0.0.1:54321/cert_validator_1,postgres://certnode_v2:certnode_v2_phase6_isolated@127.0.0.1:54322/cert_validator_2,postgres://certnode_v3:certnode_v3_phase6_isolated@127.0.0.1:54323/cert_validator_3"
+      PHASE6_ARTIFACT_DIR: "phase6/artifacts/postgres-run"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies and pg driver
+        working-directory: blockchain-cert-node
+        run: |
+          npm install
+          npm install pg --no-save
+
+      - name: Start 4 isolated PostgreSQL 16 containers
+        working-directory: blockchain-cert-node
+        run: |
+          docker compose -f phase6/docker-compose.yml up -d
+          for i in 0 1 2 3; do
+            ready=0
+            for attempt in $(seq 1 30); do
+              if docker compose -f phase6/docker-compose.yml exec -T "pg-validator-${i}" pg_isready -U "certnode_v${i}" -d "cert_validator_${i}" >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              sleep 1
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo "pg-validator-${i} failed to become ready within 30s"
+              exit 1
+            fi
+          done
+
+      - name: Run strict PostgreSQL 16 preflight
+        working-directory: blockchain-cert-node
+        run: |
+          preflight_out="$(npm run --silent preflight:pg6)"
+          echo "$preflight_out"
+          echo "$preflight_out" | node -e 'const d = JSON.parse(require("node:fs").readFileSync(0, "utf8")); if (!d.ok || !d.all_postgres_16) { console.error("Expected all 4 instances to be PostgreSQL 16"); process.exit(1); }'
+
+      - name: Run Phase 6 4-process mTLS validation against PostgreSQL 16
+        working-directory: blockchain-cert-node
+        run: npm run verify:phase6
+
+      - name: Upload frozen PostgreSQL 16 artifact bundle for offline Ed25519 sealing
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: phase6-postgresql16-evidence-${{ github.sha }}
+          path: blockchain-cert-node/phase6/artifacts/postgres-run
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Tear down PostgreSQL 16 containers
+        if: always()
+        working-directory: blockchain-cert-node
+        run: docker compose -f phase6/docker-compose.yml down -v
