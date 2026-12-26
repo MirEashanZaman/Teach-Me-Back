@@ -1,37 +1,36 @@
 @import "tailwindcss";
 
 :root {
-  --background: #f4f7fa;
-  --foreground: #17212b;
-  --color-bg: #f4f7fa;
-  --color-fg: #17212b;
-  --color-primary: #245b78;
-  --color-on-primary: #ffffff;
-  --color-secondary: #75a9bd;
-  --color-muted: #e9f0f4;
-  --color-muted-fg: #526674;
-  --color-border: #d4e0e7;
-  --color-ring: #147d9b;
-  --color-accent: #f4d58d;
+  --color-bg: #f7f4ee;
+  --color-surface: #fdfbf7;
+  --color-raised: #efe9df;
+  --color-fg: #1f1b16;
+  --color-secondary: #5e554a;
+  --color-muted: #7b7266;
+  --color-border: rgba(31, 27, 22, 0.11);
+  --color-border-strong: rgba(31, 27, 22, 0.22);
+  --color-accent: #1d5468;
+  --color-accent-hover: #154050;
+  --color-on-accent: #fdfbf7;
+  --color-positive: #166534;
+  --color-positive-bg: #ecf5ee;
+  --color-warning: #8a4b08;
+  --color-warning-bg: #f9f0df;
   --color-destructive: #b42318;
+  --color-destructive-bg: #fcf0ef;
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-background: var(--color-bg);
+  --color-foreground: var(--color-fg);
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-geist-sans), system-ui, -apple-system, sans-serif;
+  text-rendering: optimizeLegibility;
 }

@@ -105,7 +105,7 @@ export default function Home() {
     setError(null);
     setOfflineWarning(
       previousSnapshot.isOfflineFallback
-        ? "Offline mode: concept-based estimate (start Rust API on :4000 for full scoring)."
+        ? "Offline mode: concept-based estimate (start Rust API on :4000 for full scoring)"
         : null,
     );
     setFollowUpError(null);
@@ -139,7 +139,7 @@ export default function Home() {
         setError(
           caughtError instanceof Error
             ? caughtError.message
-            : "We couldn’t complete your evaluation. Please try again.",
+            : "Could not complete your evaluation. Please try again.",
         );
       }
     } finally {
@@ -180,7 +180,7 @@ export default function Home() {
         setFollowUpError(
           caughtError instanceof Error
             ? caughtError.message
-            : "We couldn’t submit your follow-up answer. Please try again.",
+            : "Could not submit your follow-up answer. Please try again.",
         );
       }
     } finally {
@@ -188,66 +188,125 @@ export default function Home() {
     }
   }
 
+  const activeScore = evaluation
+    ? followUpResult
+      ? followUpResult.updated_score
+      : evaluation.score
+    : 0;
+  const clampedScore = Math.min(100, Math.max(0, activeScore));
+  const scoreDelta =
+    evaluation && followUpResult ? followUpResult.updated_score - evaluation.score : 0;
+  const statusLabel = evaluation
+    ? evaluation.misconception_flag
+      ? "Misconception found"
+      : activeScore <= 20
+        ? "Needs more detail"
+        : "On track"
+    : "";
+
   return (
     <main className="min-h-screen bg-[var(--color-bg)] text-[var(--color-fg)]">
-      <div className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-5 py-8 sm:px-8 sm:py-12">
-        <header className="flex flex-col gap-7 border-b border-[var(--color-border)] pb-7 sm:flex-row sm:items-center sm:justify-between">
-          <a href="#main" className="flex w-fit items-center gap-3 rounded-lg focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-ring)]">
-            <span className="flex size-11 items-center justify-center rounded-2xl bg-[var(--color-primary)] text-lg font-bold text-[var(--color-on-primary)]">TB</span>
-            <span className="text-lg font-bold tracking-tight">Teach Me Back</span>
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 px-6 py-6 sm:px-8 sm:py-8">
+        <header className="flex h-14 items-center justify-between border-b border-[var(--color-border)] pb-4">
+          <a
+            href="#main"
+            className="flex w-fit items-center gap-2.5 rounded-md text-[17px] font-semibold tracking-tight text-[var(--color-fg)] transition-colors duration-150 hover:text-[var(--color-accent)] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[var(--color-accent)]"
+          >
+            <svg
+              aria-hidden="true"
+              width="18"
+              height="18"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="text-[var(--color-accent)]"
+            >
+              <path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20" />
+              <path d="M8 7h6" />
+              <path d="M8 11h8" />
+            </svg>
+            <span>Teach Me Back</span>
           </a>
-          <div className="flex items-center gap-2 text-sm font-medium text-[var(--color-muted-fg)]">
-            <span className="size-2 rounded-full bg-[var(--color-secondary)]" />
-            Learning workspace
-          </div>
+          <span className="font-mono text-xs text-[var(--color-muted)]">
+            16 CS topics
+          </span>
         </header>
 
-        <section id="main" className="grid gap-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)] lg:gap-12">
-          <div className="flex flex-col gap-7">
+        <section
+          id="main"
+          className="grid items-start gap-8 lg:grid-cols-[minmax(0,1.05fr)_minmax(360px,0.95fr)]"
+        >
+          <div className="flex flex-col gap-6">
             <div className="max-w-xl">
-              <p className="mb-3 text-sm font-bold uppercase tracking-[0.16em] text-[var(--color-ring)]">Learn by explaining</p>
-              <h1 className="text-4xl font-bold leading-tight tracking-tight sm:text-5xl">Your words reveal what you know.</h1>
-              <p className="mt-4 text-lg leading-8 text-[var(--color-muted-fg)]">Explain a concept in your own words. Get thoughtful feedback on what’s clear and what to explore next.</p>
+              <p className="text-[13px] font-medium text-[var(--color-accent)]">
+                Active recall practice
+              </p>
+              <h1 className="mt-2 text-3xl font-medium leading-[1.12] tracking-[-0.02em] text-[var(--color-fg)] sm:text-[40px]">
+                Explain a concept in your own words
+              </h1>
+              <p className="mt-3 text-base leading-6 text-[var(--color-secondary)]">
+                Write how an algorithm, web protocol, or database concept works. You get an understanding score, uncovered concepts, and a targeted follow-up question.
+              </p>
             </div>
 
-            <form onSubmit={handleEvaluate} className="flex flex-col gap-5 rounded-3xl border border-[var(--color-border)] bg-white p-5 shadow-[0_18px_55px_color-mix(in_srgb,var(--color-fg)_8%,transparent)] sm:p-7">
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-xl font-bold">Your explanation</h2>
-                <span className="rounded-full bg-[var(--color-muted)] px-3 py-1 text-xs font-semibold text-[var(--color-muted-fg)]">Step 1 of 2</span>
+            <form
+              onSubmit={handleEvaluate}
+              className="flex flex-col gap-5 rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_1px_2px_rgba(31,27,22,0.05)]"
+            >
+              <div className="flex items-center justify-between gap-4 border-b border-[var(--color-border)] pb-4">
+                <h2 className="text-base font-medium text-[var(--color-fg)]">
+                  Your explanation
+                </h2>
+                <span className="font-mono text-xs text-[var(--color-muted)]">
+                  01 / 02
+                </span>
               </div>
 
               <div className="flex flex-col gap-2">
-                <label htmlFor="topic-select" className="flex flex-col gap-2 text-sm font-bold">
-                  Choose a topic
-                  <select
-                    id="topic-select"
-                    name="topicSelect"
-                    value={topic}
-                    required
-                    onChange={(event) => handleSelectTopic(event.target.value)}
-                    className={`h-12 cursor-pointer rounded-xl border border-[var(--color-border)] bg-white px-4 text-base font-normal outline-none transition focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20 ${
-                      topic ? "text-[var(--color-fg)]" : "text-[var(--color-muted-fg)]"
-                    }`}
-                  >
-                    <option value="" disabled>
-                      Select topic
-                    </option>
-                    {topicGroups.map((group) => (
-                      <optgroup key={group.label} label={group.label}>
-                        {group.topics.map((item) => (
-                          <option key={item} value={item} className="text-[var(--color-fg)]">
-                            {item}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
-                  </select>
+                <label
+                  htmlFor="topic-select"
+                  className="text-sm font-medium text-[var(--color-fg)]"
+                >
+                  Topic
                 </label>
-                <span className="text-xs font-normal text-[var(--color-muted-fg)]">Select a supported topic to evaluate.</span>
+                <select
+                  id="topic-select"
+                  name="topicSelect"
+                  value={topic}
+                  required
+                  onChange={(event) => handleSelectTopic(event.target.value)}
+                  className={`h-11 cursor-pointer rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 text-sm font-normal outline-none transition-colors duration-150 hover:border-[var(--color-border-strong)] focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/15 ${
+                    topic ? "text-[var(--color-fg)]" : "text-[var(--color-muted)]"
+                  }`}
+                >
+                  <option value="" disabled>
+                    Select topic
+                  </option>
+                  {topicGroups.map((group) => (
+                    <optgroup key={group.label} label={group.label}>
+                      {group.topics.map((item) => (
+                        <option key={item} value={item} className="text-[var(--color-fg)]">
+                          {item}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+                <span className="text-xs text-[var(--color-muted)]">
+                  Select a supported topic to evaluate
+                </span>
               </div>
 
-              <label htmlFor="explanation" className="flex flex-col gap-2 text-sm font-bold">
-                Explain it in your own words
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="explanation"
+                  className="text-sm font-medium text-[var(--color-fg)]"
+                >
+                  Explanation
+                </label>
                 <textarea
                   id="explanation"
                   name="explanation"
@@ -256,118 +315,143 @@ export default function Home() {
                   required
                   minLength={10}
                   rows={8}
-                  className="resize-y rounded-xl border border-[var(--color-border)] bg-white px-4 py-3 text-base font-normal leading-7 outline-none transition placeholder:text-[var(--color-muted-fg)]/70 focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20"
-                  placeholder="Describe how it works, as if you were teaching a friend…"
+                  className="resize-y rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-3 text-sm font-normal leading-6 text-[var(--color-fg)] outline-none transition-colors duration-150 placeholder:text-[var(--color-muted)] hover:border-[var(--color-border-strong)] focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/15"
+                  placeholder="Describe how it works as if you were teaching a classmate"
                 />
-                <span className="font-normal text-[var(--color-muted-fg)]">A few sentences is a great place to start.</span>
-              </label>
+                <div className="flex items-center justify-between gap-2 text-xs text-[var(--color-muted)]">
+                  <span>Write two or three clear sentences</span>
+                  <span className="font-mono tabular-nums">
+                    {explanation.trim() ? explanation.trim().split(/\s+/).length : 0} words
+                  </span>
+                </div>
+              </div>
 
               <button
                 type="submit"
                 disabled={isLoading || !topic.trim() || explanation.trim().length < 10}
-                className="flex min-h-13 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-5 py-3 font-bold text-[var(--color-on-primary)] transition hover:bg-[var(--color-ring)] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+                className="flex h-11 cursor-pointer items-center justify-center gap-2 rounded-[10px] bg-[var(--color-accent)] px-5 text-sm font-medium text-[var(--color-on-accent)] transition-[background-color,transform] duration-150 hover:bg-[var(--color-accent-hover)] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isLoading ? (
                   <>
                     <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
-                    Reviewing your explanation…
+                    <span>Reviewing explanation</span>
                   </>
                 ) : (
                   <>
-                    Evaluate Explanation
-                    <span aria-hidden="true">→</span>
+                    <span>Evaluate explanation</span>
+                    <svg
+                      aria-hidden="true"
+                      width="16"
+                      height="16"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M5 12h14" />
+                      <path d="m12 5 7 7-7 7" />
+                    </svg>
                   </>
                 )}
               </button>
             </form>
           </div>
 
-          <aside aria-live="polite" className="flex min-h-96 flex-col rounded-3xl border border-[var(--color-border)] bg-white p-5 shadow-[0_18px_55px_color-mix(in_srgb,var(--color-fg)_8%,transparent)] transition-all duration-300 sm:p-7">
+          <aside
+            aria-live="polite"
+            className="flex min-h-[420px] flex-col rounded-2xl border border-[var(--color-border)] bg-[var(--color-surface)] p-6 shadow-[0_1px_2px_rgba(31,27,22,0.05)]"
+          >
             {isLoading ? (
               <div className="flex flex-1 flex-col justify-center gap-6 py-4" aria-busy="true">
                 <div className="flex items-center justify-between gap-4">
                   <div className="flex flex-col gap-2">
-                    <div className="h-3.5 w-32 animate-pulse rounded-full bg-[var(--color-muted)]" />
-                    <div className="h-7 w-44 animate-pulse rounded-lg bg-[var(--color-muted)]" />
+                    <div className="h-3 w-28 rounded bg-[var(--color-raised)]" />
+                    <div className="h-6 w-44 rounded bg-[var(--color-raised)]" />
                   </div>
-                  <div className="h-7 w-28 animate-pulse rounded-full bg-[var(--color-muted)]" />
+                  <div className="h-6 w-24 rounded-md bg-[var(--color-raised)]" />
                 </div>
 
-                <div className="flex items-center gap-5 rounded-2xl bg-[var(--color-muted)]/70 p-5">
-                  <div className="size-20 shrink-0 animate-pulse rounded-full border-4 border-[var(--color-border)] bg-white" />
-                  <div className="flex flex-1 flex-col gap-2.5">
-                    <div className="h-4 w-36 animate-pulse rounded-full bg-[var(--color-border)]/70" />
-                    <div className="h-3 w-full animate-pulse rounded-full bg-[var(--color-border)]/50" />
-                    <div className="h-2 w-3/4 animate-pulse rounded-full bg-[var(--color-border)]/40" />
+                <div className="flex items-center gap-4 rounded-xl bg-[var(--color-raised)]/60 p-4">
+                  <div className="h-12 w-16 shrink-0 rounded-lg bg-[var(--color-surface)]" />
+                  <div className="flex flex-1 flex-col gap-2">
+                    <div className="h-3 w-32 rounded bg-[var(--color-border)]" />
+                    <div className="h-2 w-full rounded bg-[var(--color-border)]" />
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-2.5">
-                  <div className="h-3.5 w-20 animate-pulse rounded-full bg-[var(--color-muted)]" />
-                  <div className="h-3.5 w-full animate-pulse rounded-full bg-[var(--color-muted)]/80" />
-                  <div className="h-3.5 w-5/6 animate-pulse rounded-full bg-[var(--color-muted)]/60" />
-                </div>
-
-                <p className="text-center text-sm font-medium text-[var(--color-muted-fg)]">Analyzing your explanation for key concepts and clarity…</p>
+                <p className="text-center text-sm text-[var(--color-secondary)]">
+                  Checking concept coverage and clarity
+                </p>
               </div>
             ) : error ? (
-              <div role="alert" className="my-auto rounded-2xl border border-[var(--color-destructive)]/25 bg-[var(--color-destructive)]/5 p-5 transition-all duration-300">
-                <div className="mb-3 flex size-10 items-center justify-center rounded-full bg-[var(--color-destructive)]/10 text-lg font-bold text-[var(--color-destructive)]">!</div>
-                <h2 className="text-lg font-bold">Couldn’t get your feedback</h2>
-                <p className="mt-2 text-sm leading-6 text-[var(--color-muted-fg)]">{error}</p>
+              <div
+                role="alert"
+                className="my-auto rounded-xl border border-[var(--color-destructive)]/20 bg-[var(--color-destructive-bg)] p-5"
+              >
+                <div className="flex items-center gap-2 text-sm font-medium text-[var(--color-destructive)]">
+                  <svg
+                    aria-hidden="true"
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <circle cx="12" cy="12" r="10" />
+                    <path d="M12 8v4" />
+                    <path d="M12 16h.01" />
+                  </svg>
+                  <span>Evaluation unavailable</span>
+                </div>
+                <p className="mt-2 text-sm leading-6 text-[var(--color-secondary)]">{error}</p>
                 {previousSnapshot && (
                   <button
                     type="button"
                     onClick={handleRestorePrevious}
-                    className="mt-4 cursor-pointer rounded-lg border border-[var(--color-border)] bg-white px-3 py-1.5 text-xs font-semibold text-[var(--color-fg)] transition hover:border-[var(--color-ring)] hover:bg-[var(--color-muted)]"
+                    className="mt-4 cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-1.5 text-xs font-medium text-[var(--color-fg)] transition-colors duration-150 hover:bg-[var(--color-raised)]"
                   >
                     Restore previous
                   </button>
                 )}
               </div>
             ) : evaluation ? (
-              <div className="flex flex-col gap-6 transition-all duration-300 ease-out">
+              <div className="flex flex-col gap-6">
                 {offlineWarning && (
-                  <div role="alert" className="rounded-2xl border border-[var(--color-accent)] bg-[var(--color-accent)]/20 p-4 text-sm transition-all duration-300">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <p className="font-bold text-[var(--color-fg)]">Offline mode</p>
-                      <span className="rounded-full bg-white/80 px-2.5 py-0.5 text-xs font-bold text-[var(--color-fg)]">Offline fallback</span>
-                    </div>
-                    <p className="mt-1 leading-5 text-[var(--color-muted-fg)]">Offline mode: concept-based estimate (start Rust API on :4000 for full scoring).</p>
+                  <div
+                    role="alert"
+                    className="rounded-lg border border-[var(--color-warning)]/20 bg-[var(--color-warning-bg)] px-4 py-3 text-xs leading-5 text-[var(--color-warning)]"
+                  >
+                    Offline mode: concept-based estimate (start Rust API on :4000 for full scoring)
                   </div>
                 )}
 
-                <div className="flex items-start justify-between gap-4">
+                <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] pb-4">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <p className="text-sm font-semibold text-[var(--color-muted-fg)]">Your learning snapshot</p>
-                      {isOfflineFallback && (
-                        <span className="rounded-full border border-[var(--color-border)] bg-[var(--color-accent)]/25 px-2.5 py-0.5 text-xs font-bold text-[var(--color-fg)]">
-                          Offline fallback
-                        </span>
-                      )}
-                    </div>
-                    <h2 className="mt-1 text-2xl font-bold">{topic.trim()}</h2>
+                    <p className="text-xs text-[var(--color-muted)]">Learning snapshot</p>
+                    <h2 className="mt-1 inline-block border-b-2 border-[var(--color-accent)] pb-1 text-xl font-medium text-[var(--color-fg)]">
+                      {topic.trim()}
+                    </h2>
                   </div>
                   <div className="flex flex-col items-end gap-2">
                     <span
-                      className={`rounded-full px-3 py-1.5 text-xs font-bold transition-colors duration-300 ${
-                        evaluation.misconception_flag || (followUpResult ? followUpResult.updated_score : evaluation.score) <= 20
-                          ? "bg-[var(--color-accent)]/25 text-[var(--color-fg)]"
-                          : "bg-[var(--color-secondary)]/20 text-[var(--color-fg)]"
+                      className={`rounded-md px-2.5 py-1 text-xs font-medium ${
+                        evaluation.misconception_flag || activeScore <= 20
+                          ? "bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
+                          : "bg-[var(--color-positive-bg)] text-[var(--color-positive)]"
                       }`}
                     >
-                      {evaluation.misconception_flag
-                        ? "Misconception found"
-                        : (followUpResult ? followUpResult.updated_score : evaluation.score) <= 20
-                          ? "Needs more detail"
-                          : "On the right track"}
+                      {statusLabel}
                     </span>
                     {previousSnapshot && (
                       <button
                         type="button"
                         onClick={handleRestorePrevious}
-                        className="cursor-pointer rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1 text-xs font-semibold text-[var(--color-muted-fg)] transition hover:border-[var(--color-ring)] hover:text-[var(--color-fg)]"
+                        className="cursor-pointer rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1 text-xs font-medium text-[var(--color-secondary)] transition-colors duration-150 hover:border-[var(--color-border-strong)] hover:text-[var(--color-fg)]"
                       >
                         Restore previous
                       </button>
@@ -375,58 +459,88 @@ export default function Home() {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-5 rounded-2xl border border-[var(--color-border)]/70 bg-[var(--color-muted)] p-5 transition-all duration-300 ease-out">
-                  <div className="flex size-20 shrink-0 items-center justify-center rounded-full border-4 border-[var(--color-primary)] bg-white text-2xl font-bold shadow-xs transition-transform duration-300">
-                    {followUpResult ? followUpResult.updated_score : evaluation.score}
-                    <span className="text-sm font-semibold text-[var(--color-muted-fg)]">/100</span>
-                  </div>
-                  <div className="flex flex-1 flex-col gap-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <h3 className="font-bold">Understanding score</h3>
-                      {followUpResult && followUpResult.updated_score > evaluation.score && (
-                        <span className="rounded-full bg-[var(--color-secondary)]/25 px-2.5 py-0.5 text-xs font-bold text-[var(--color-primary)] transition-all duration-300">
-                          +{followUpResult.updated_score - evaluation.score} after follow-up
+                <div className="flex flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-[var(--color-raised)]/55 p-4">
+                  <div className="flex items-baseline justify-between gap-4">
+                    <div className="flex items-baseline gap-1.5">
+                      <span className="font-mono text-3xl font-medium leading-none tabular-nums text-[var(--color-fg)]">
+                        {clampedScore}
+                      </span>
+                      <span className="font-mono text-sm tabular-nums text-[var(--color-muted)]">
+                        / 100
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {scoreDelta > 0 && (
+                        <span className="font-mono text-xs font-medium tabular-nums text-[var(--color-positive)]">
+                          +{scoreDelta} vs initial
+                        </span>
+                      )}
+                      {isOfflineFallback && (
+                        <span className="font-mono text-xs text-[var(--color-muted)]">
+                          Offline estimate
                         </span>
                       )}
                     </div>
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-white/90">
-                      <div
-                        className="h-full rounded-full bg-[var(--color-primary)] transition-all duration-500 ease-out"
-                        style={{ width: `${Math.min(100, Math.max(0, followUpResult ? followUpResult.updated_score : evaluation.score))}%` }}
-                      />
-                    </div>
-                    <p className="text-xs leading-5 text-[var(--color-muted-fg)]">A starting point for your next step, not a final grade.</p>
                   </div>
+                  <div className="h-2 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
+                    <div
+                      className="h-full w-full origin-left bg-[var(--color-accent)] transition-transform duration-300 ease-out"
+                      style={{ transform: `scaleX(${clampedScore / 100})` }}
+                    />
+                  </div>
+                  <p className="text-xs text-[var(--color-muted)]">
+                    Understanding score — a baseline for your next revision
+                  </p>
                 </div>
 
-                <section>
-                  <h3 className="text-sm font-bold">Feedback</h3>
-                  <p className="mt-2 text-sm leading-6 text-[var(--color-muted-fg)]">{evaluation.feedback}</p>
+                <section className="flex flex-col gap-1.5">
+                  <h3 className="text-sm font-medium text-[var(--color-fg)]">Feedback</h3>
+                  <p className="text-sm leading-6 text-[var(--color-secondary)]">
+                    {evaluation.feedback}
+                  </p>
                 </section>
 
-                <section>
-                  <h3 className="text-sm font-bold">Concepts to explore</h3>
+                <section className="flex flex-col gap-2">
+                  <h3 className="text-sm font-medium text-[var(--color-fg)]">
+                    Concepts to explore
+                  </h3>
                   {evaluation.missing_concepts.length > 0 ? (
-                    <ul className="mt-3 flex flex-wrap gap-2">
+                    <ul className="flex flex-wrap gap-2">
                       {evaluation.missing_concepts.map((concept) => (
-                        <li key={concept} className="rounded-full border border-[var(--color-border)] bg-[var(--color-bg)] px-3 py-1.5 text-xs font-semibold transition-colors duration-200">{concept}</li>
+                        <li
+                          key={concept}
+                          className="rounded-md border border-[var(--color-border)] bg-[var(--color-bg)] px-2.5 py-1 text-xs font-medium text-[var(--color-fg)]"
+                        >
+                          {concept}
+                        </li>
                       ))}
                     </ul>
                   ) : (
-                    <p className="mt-2 text-sm text-[var(--color-muted-fg)]">No key concepts missing. Nice work!</p>
+                    <p className="text-sm text-[var(--color-secondary)]">
+                      All core concepts covered
+                    </p>
                   )}
                 </section>
 
-                <section className="rounded-2xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4 transition-all duration-300">
+                <section className="flex flex-col gap-4 rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] p-4">
                   <div className="flex items-center justify-between gap-2">
-                    <p className="text-xs font-bold uppercase tracking-wider text-[var(--color-ring)]">A question to think about</p>
-                    <span className="rounded-full bg-[var(--color-muted)] px-2.5 py-0.5 text-xs font-semibold text-[var(--color-muted-fg)]">Step 2 of 2</span>
+                    <p className="text-xs font-medium text-[var(--color-accent)]">
+                      Follow-up question
+                    </p>
+                    <span className="font-mono text-xs text-[var(--color-muted)]">
+                      02 / 02
+                    </span>
                   </div>
-                  <p className="mt-2 text-sm font-semibold leading-6">{followUpResult?.next_question ?? evaluation.follow_up_question}</p>
+                  <p className="text-sm font-medium leading-6 text-[var(--color-fg)]">
+                    {followUpResult?.next_question ?? evaluation.follow_up_question}
+                  </p>
 
-                  <form onSubmit={handleFollowUp} className="mt-4 flex flex-col gap-3">
-                    <label htmlFor="follow-up-answer" className="flex flex-col gap-1.5 text-xs font-bold text-[var(--color-fg)]">
-                      Your follow-up answer
+                  <form onSubmit={handleFollowUp} className="flex flex-col gap-3">
+                    <label
+                      htmlFor="follow-up-answer"
+                      className="flex flex-col gap-1.5 text-xs font-medium text-[var(--color-secondary)]"
+                    >
+                      Your answer
                       <textarea
                         id="follow-up-answer"
                         name="followUpAnswer"
@@ -434,103 +548,140 @@ export default function Home() {
                         onChange={(event) => setFollowUpAnswer(event.target.value)}
                         required
                         rows={4}
-                        className="resize-y rounded-xl border border-[var(--color-border)] bg-white px-3.5 py-2.5 text-sm font-normal leading-6 outline-none transition placeholder:text-[var(--color-muted-fg)]/70 focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20"
-                        placeholder="Answer the follow-up question in a couple of sentences…"
+                        className="resize-y rounded-[10px] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 text-sm font-normal leading-6 text-[var(--color-fg)] outline-none transition-colors duration-150 placeholder:text-[var(--color-muted)] hover:border-[var(--color-border-strong)] focus:border-[var(--color-accent)] focus:ring-2 focus:ring-[var(--color-accent)]/15"
+                        placeholder="Explain your reasoning in a couple of sentences"
                       />
                     </label>
 
                     <button
                       type="submit"
                       disabled={isFollowUpLoading || !followUpAnswer.trim()}
-                      className="flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-bold text-[var(--color-on-primary)] transition hover:bg-[var(--color-ring)] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex h-10 cursor-pointer items-center justify-center gap-2 rounded-[10px] bg-[var(--color-fg)] px-4 text-sm font-medium text-[var(--color-surface)] transition-[background-color,transform] duration-150 hover:bg-[var(--color-accent)] active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-accent)] disabled:cursor-not-allowed disabled:opacity-50"
                     >
                       {isFollowUpLoading ? (
                         <>
                           <span className="size-4 animate-spin rounded-full border-2 border-current border-r-transparent" />
-                          Checking your follow-up…
+                          <span>Checking answer</span>
                         </>
                       ) : (
-                        <>
-                          Submit Follow-Up
-                          <span aria-hidden="true">→</span>
-                        </>
+                        <span>Submit follow-up</span>
                       )}
                     </button>
                   </form>
 
                   {followUpError && (
-                    <div role="alert" className="mt-4 rounded-xl border border-[var(--color-destructive)]/25 bg-[var(--color-destructive)]/5 p-3.5 text-sm transition-all duration-300">
-                      <p className="font-bold text-[var(--color-destructive)]">Couldn’t submit follow-up</p>
-                      <p className="mt-1 leading-5 text-[var(--color-muted-fg)]">{followUpError}</p>
+                    <div
+                      role="alert"
+                      className="rounded-lg border border-[var(--color-destructive)]/20 bg-[var(--color-destructive-bg)] p-3 text-xs leading-5 text-[var(--color-destructive)]"
+                    >
+                      {followUpError}
                     </div>
                   )}
 
                   {isFollowUpLoading && !followUpResult && (
-                    <div className="mt-4 flex flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-white p-4 transition-all duration-300" aria-busy="true">
-                      <div className="flex items-center justify-between gap-2">
-                        <div className="h-4 w-28 animate-pulse rounded-full bg-[var(--color-muted)]" />
-                        <div className="h-6 w-24 animate-pulse rounded-full bg-[var(--color-muted)]" />
-                      </div>
-                      <div className="h-3.5 w-full animate-pulse rounded-full bg-[var(--color-muted)]/80" />
-                      <div className="h-3.5 w-4/5 animate-pulse rounded-full bg-[var(--color-muted)]/60" />
-                      <p className="text-xs font-medium text-[var(--color-muted-fg)]">Updating your score and next question…</p>
+                    <div
+                      className="flex flex-col gap-2 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4"
+                      aria-busy="true"
+                    >
+                      <div className="h-3 w-28 rounded bg-[var(--color-raised)]" />
+                      <div className="h-3 w-full rounded bg-[var(--color-raised)]" />
+                      <p className="text-xs text-[var(--color-muted)]">
+                        Updating score and next question
+                      </p>
                     </div>
                   )}
 
                   {followUpResult && (
-                    <div className={`mt-4 flex flex-col gap-3 rounded-xl border border-[var(--color-border)] bg-white p-4 shadow-xs transition-all duration-300 ease-out ${isFollowUpLoading ? "opacity-60" : "opacity-100"}`}>
+                    <div
+                      className={`flex flex-col gap-3 rounded-lg border border-[var(--color-border)] bg-[var(--color-surface)] p-4 transition-opacity duration-200 ${
+                        isFollowUpLoading ? "opacity-60" : "opacity-100"
+                      }`}
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-baseline gap-2">
-                          <span className="text-xs font-bold uppercase tracking-wider text-[var(--color-muted-fg)]">Updated score</span>
-                          <span className="text-lg font-bold text-[var(--color-fg)]">{followUpResult.updated_score}/100</span>
-                          {isOfflineFallback && (
-                            <span className="rounded-full bg-[var(--color-accent)]/25 px-2 py-0.5 text-[11px] font-bold text-[var(--color-fg)]">
-                              Offline fallback
-                            </span>
-                          )}
+                        <div className="flex items-baseline gap-2">
+                          <span className="text-xs text-[var(--color-muted)]">
+                            Updated score
+                          </span>
+                          <span className="font-mono text-base font-medium tabular-nums text-[var(--color-fg)]">
+                            {followUpResult.updated_score} / 100
+                          </span>
                         </div>
-                        <span className={`rounded-full px-3 py-1 text-xs font-bold transition-colors duration-300 ${followUpResult.resolved ? "bg-[var(--color-secondary)]/20 text-[var(--color-fg)]" : "bg-[var(--color-accent)]/25 text-[var(--color-fg)]"}`}>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-xs font-medium ${
+                            followUpResult.resolved
+                              ? "bg-[var(--color-positive-bg)] text-[var(--color-positive)]"
+                              : "bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
+                          }`}
+                        >
                           {followUpResult.resolved ? "Resolved" : "Needs more detail"}
                         </span>
                       </div>
 
-                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--color-muted)]">
+                      <div className="h-1.5 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">
                         <div
-                          className="h-full rounded-full bg-[var(--color-ring)] transition-all duration-500 ease-out"
-                          style={{ width: `${Math.min(100, Math.max(0, followUpResult.updated_score))}%` }}
+                          className="h-full w-full origin-left bg-[var(--color-accent)] transition-transform duration-300 ease-out"
+                          style={{
+                            transform: `scaleX(${Math.min(100, Math.max(0, followUpResult.updated_score)) / 100})`,
+                          }}
                         />
                       </div>
 
-                      <div>
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--color-muted-fg)]">Follow-up feedback</h4>
-                        <p className="mt-1 text-sm leading-6 text-[var(--color-muted-fg)]">{followUpResult.feedback}</p>
+                      <div className="flex flex-col gap-1">
+                        <h4 className="text-xs font-medium text-[var(--color-muted)]">
+                          Follow-up feedback
+                        </h4>
+                        <p className="text-sm leading-6 text-[var(--color-secondary)]">
+                          {followUpResult.feedback}
+                        </p>
                       </div>
 
-                      <div className="rounded-lg bg-[var(--color-bg)] p-3">
-                        <h4 className="text-xs font-bold uppercase tracking-wider text-[var(--color-ring)]">Next question</h4>
-                        <p className="mt-1 text-sm font-semibold leading-6">{followUpResult.next_question}</p>
+                      <div className="rounded-md bg-[var(--color-bg)] p-3">
+                        <h4 className="text-xs font-medium text-[var(--color-accent)]">
+                          Next question
+                        </h4>
+                        <p className="mt-1 text-sm font-medium leading-6 text-[var(--color-fg)]">
+                          {followUpResult.next_question}
+                        </p>
                       </div>
                     </div>
                   )}
                 </section>
               </div>
             ) : (
-              <div className="my-auto flex flex-col items-center px-4 py-12 text-center transition-all duration-300">
-                <div className="mb-5 flex size-16 items-center justify-center rounded-2xl bg-[var(--color-bg)] text-2xl font-bold text-[var(--color-ring)]">?</div>
-                <h2 className="text-xl font-bold">Your feedback will appear here</h2>
-                <p className="mt-2 max-w-sm text-sm leading-6 text-[var(--color-muted-fg)]">Choose a topic from the dropdown, explain it in your own words, and get an understanding score, missing concepts, and a follow-up question.</p>
-                <div className="mt-6 flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-[var(--color-muted-fg)]">
-                  <span className="rounded-full bg-[var(--color-muted)] px-3 py-1">1. Explain a topic</span>
-                  <span className="rounded-full bg-[var(--color-muted)] px-3 py-1">2. Review your score</span>
-                  <span className="rounded-full bg-[var(--color-muted)] px-3 py-1">3. Answer a follow-up</span>
+              <div className="my-auto flex flex-col gap-6 px-2 py-8">
+                <div className="flex flex-col gap-2">
+                  <span className="font-mono text-xs text-[var(--color-muted)]">
+                    Feedback notebook
+                  </span>
+                  <h2 className="text-xl font-medium text-[var(--color-fg)]">
+                    Your evaluation will appear here
+                  </h2>
+                  <p className="max-w-sm text-sm leading-6 text-[var(--color-secondary)]">
+                    Choose a topic from the dropdown, explain it in your own words, and get an understanding score, missing concepts, and a follow-up question.
+                  </p>
                 </div>
+
+                <ol className="flex flex-col gap-3 border-t border-[var(--color-border)] pt-5 text-sm text-[var(--color-secondary)]">
+                  <li className="flex items-baseline gap-3">
+                    <span className="font-mono text-xs text-[var(--color-accent)]">01</span>
+                    <span>Pick one of the 16 CS topics and write how it works</span>
+                  </li>
+                  <li className="flex items-baseline gap-3">
+                    <span className="font-mono text-xs text-[var(--color-accent)]">02</span>
+                    <span>Review your score and any uncovered core concepts</span>
+                  </li>
+                  <li className="flex items-baseline gap-3">
+                    <span className="font-mono text-xs text-[var(--color-accent)]">03</span>
+                    <span>Answer the follow-up question to deepen your score</span>
+                  </li>
+                </ol>
               </div>
             )}
           </aside>
         </section>
 
-        <footer className="border-t border-[var(--color-border)] pt-5 text-center text-xs text-[var(--color-muted-fg)]">
-          Explain it. Understand it. Remember it.
+        <footer className="border-t border-[var(--color-border)] pt-4 text-xs text-[var(--color-muted)]">
+          Explain it, check what is missing, revise it
         </footer>
       </div>
     </main>
