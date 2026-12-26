@@ -244,20 +244,6 @@ export default function Home() {
                 <span className="text-xs font-normal text-[var(--color-muted-fg)]">Select a supported topic to evaluate.</span>
               </div>
 
-              <label htmlFor="topic" className="flex flex-col gap-2 text-sm font-bold">
-                Selected topic
-                <input
-                  id="topic"
-                  name="topic"
-                  value={topic}
-                  readOnly
-                  required
-                  aria-readonly="true"
-                  className="h-12 cursor-default rounded-xl border border-[var(--color-border)] bg-[var(--color-bg)] px-4 text-base font-medium text-[var(--color-fg)] outline-none transition focus:border-[var(--color-ring)] focus:ring-2 focus:ring-[var(--color-ring)]/20"
-                  placeholder="Select topic"
-                />
-              </label>
-
               <label htmlFor="explanation" className="flex flex-col gap-2 text-sm font-bold">
                 Explain it in your own words
                 <textarea
