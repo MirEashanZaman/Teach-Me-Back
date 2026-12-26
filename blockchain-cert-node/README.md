@@ -81,6 +81,19 @@ Verifies durable commit-before-broadcast across all four crash points (`BEFORE_P
 
 > **Pre-Pilot Gate:** Before live campus production issuance, complete multi-process integration testing across **4 independent OS processes** backed by **live PostgreSQL** instances with mTLS peer sync, followed by an **external security review**.
 
+## Running Phase 6 Verification (4-Process mTLS & Fault Suite)
+
+```bash
+cd blockchain-cert-node
+npm run verify:phase6
+```
+
+- Launches **4 independent OS Node.js validator processes** over real mutual-TLS HTTPS (`requestCert: true`, `rejectUnauthorized: true`, CN + SHA-256 fingerprint pinning), each with its own SQL database instance (`phase6/docker-compose.yml` provides 4 PostgreSQL 16 containers via `PHASE6_PG_URLS`; when `PHASE6_PG_URLS` is unset, it uses per-validator `node:sqlite` WAL databases executing the PostgreSQL DDL).
+- Captures structured audit artifacts (`process-logs.jsonl`, `db-snapshots.json`, `timeline.json`, `summary.json`) into `PHASE6_ARTIFACT_DIR` (defaults to `phase6/artifacts/run-<timestamp>`).
+- Verifies 4/4 mTLS finalization, delayed peer acks, SQL primary-key duplicate-vote rejection, DB connection-loss rollback, network partition + catch-up sync, `SIGKILL` + restart with byte-identical retransmission (zero signing invocations on recovery), independent lock-evidence re-verification from genesis/height-anchored governance, restart-during-recovery, and concurrent recovery workers.
+
+> **Disclaimer:** Passing Phase 6 validates the tested distributed infrastructure conditions only and does not constitute full production security certification.
+
 ## Campus Deployment & Operations Checklist
 
 - **HTTPS/TLS for Signing Pages**: Serve all browser-based Web Crypto signing/approval pages strictly over HTTPS with strict CSP headers (`buildSigningPageCspHeader`) and origin allowlists.
