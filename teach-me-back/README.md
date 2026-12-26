@@ -1,36 +1,57 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Teach Me Back Web
 
-## Getting Started
+Next.js + React + Tailwind CSS frontend for **Teach Me Back** — a learning workspace where explaining a concept in your own words reveals what you understand and what to explore next.
 
-First, run the development server:
+## Features
+
+- **Curated Supported Topics (16)**: A grouped dropdown locks selection to 16 supported topics synced with a read-only topic field, preventing typos or unsupported topics:
+  - *Algorithms & Data Structures*: `Binary Search`, `Recursion`, `Hash Tables`, `Big-O Notation`, `Breadth-First Search (BFS)`, `Depth-First Search (DFS)`, `Sorting Algorithms`, `Stack vs Queue`
+  - *Web & Backend*: `HTTP GET vs POST`, `REST API Principles`, `CORS`, `JWT vs Session Auth`
+  - *Databases & Systems*: `SQL Joins`, `Database Indexing`, `ACID Transactions`, `Caching Basics`
+- **Step 1 — Explanation Evaluation**: Submit your explanation to the Rust API (`POST /api/evaluate`) to receive an understanding score (`0–100`), misconception status, feedback, missing concepts, and a follow-up question.
+- **Step 2 — Follow-Up Q&A Loop**: Answer the follow-up question (`POST /api/follow-up`) to receive an updated score, resolution status, targeted feedback, and a next question.
+- **Polished UX**: Clean light-learning palette, responsive two-column layout, animated loading skeletons, smooth score transitions, and graceful API-offline error handling.
+
+## Running Locally
+
+### Prerequisites
+
+- [Node.js](https://nodejs.org/) (v18+ recommended) and `npm`
+- The Rust backend running at `http://127.0.0.1:4000` (see `../teach-me-back-api/README.md`)
+
+### 1. Start the Rust API
+
+In one terminal:
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+cd teach-me-back-api
+cargo run
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+### 2. Start the Next.js Frontend
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+In a second terminal:
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+```bash
+cd teach-me-back
+npm install
+npm run dev
+```
 
-## Learn More
+Open [http://localhost:3000](http://localhost:3000) in your browser.
 
-To learn more about Next.js, take a look at the following resources:
+> Tip (Windows): You can also launch both servers and open the browser automatically by running `run.bat` from the repository root.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Architecture, Security & Reliability
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- **Centralized API Client**: All backend requests and typed contracts live in `src/lib/api.ts` (`evaluateExplanation`, `submitFollowUp`, and `ApiRequestError`), keeping UI components decoupled from raw `fetch` calls.
+- **Snapshot Rollback**: Before a new evaluation or follow-up overwrites the current view, the previous snapshot (topic, explanation, evaluation, and follow-up state) is preserved so users can click **Restore previous** at any time.
+- **Offline Fallback**: If the Rust API at `http://127.0.0.1:4000` is unreachable, the UI surfaces an API-offline warning banner alongside a clearly labeled **Offline fallback** local estimate so the learning flow never dead-ends.
+- **Validation Alignment**: Server-side `400 Bad Request` validation messages from the Rust API are displayed directly without masking them behind an offline fallback.
 
-## Deploy on Vercel
+## Production Build
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+cd teach-me-back
+npm run build
+```
