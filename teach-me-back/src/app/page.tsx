@@ -52,7 +52,6 @@ interface LearningSnapshot {
   explanation: string;
   evaluation: EvaluationResponse;
   followUpResult: FollowUpResponse | null;
-  isOfflineFallback: boolean;
 }
 
 export default function Home() {
@@ -61,8 +60,6 @@ export default function Home() {
   const [evaluation, setEvaluation] = useState<EvaluationResponse | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [offlineWarning, setOfflineWarning] = useState<string | null>(null);
-  const [isOfflineFallback, setIsOfflineFallback] = useState(false);
   const [followUpAnswer, setFollowUpAnswer] = useState("");
   const [followUpResult, setFollowUpResult] = useState<FollowUpResponse | null>(null);
   const [isFollowUpLoading, setIsFollowUpLoading] = useState(false);
@@ -78,7 +75,6 @@ export default function Home() {
       explanation,
       evaluation,
       followUpResult,
-      isOfflineFallback,
     });
   }
 
@@ -86,8 +82,6 @@ export default function Home() {
     setTopic(selectedTopic);
     setEvaluation(null);
     setError(null);
-    setOfflineWarning(null);
-    setIsOfflineFallback(false);
     setFollowUpAnswer("");
     setFollowUpResult(null);
     setFollowUpError(null);
@@ -101,13 +95,7 @@ export default function Home() {
     setExplanation(previousSnapshot.explanation);
     setEvaluation(previousSnapshot.evaluation);
     setFollowUpResult(previousSnapshot.followUpResult);
-    setIsOfflineFallback(previousSnapshot.isOfflineFallback);
     setError(null);
-    setOfflineWarning(
-      previousSnapshot.isOfflineFallback
-        ? "Offline mode: concept-based estimate (start Rust API on :4000 for full scoring)"
-        : null,
-    );
     setFollowUpError(null);
     setFollowUpAnswer("");
     setPreviousSnapshot(null);
@@ -117,8 +105,6 @@ export default function Home() {
     event.preventDefault();
     captureSnapshot();
     setError(null);
-    setOfflineWarning(null);
-    setIsOfflineFallback(false);
     setEvaluation(null);
     setFollowUpAnswer("");
     setFollowUpResult(null);
@@ -132,8 +118,6 @@ export default function Home() {
       setEvaluation(result);
     } catch (caughtError) {
       if (caughtError instanceof ApiRequestError && caughtError.isOffline) {
-        setOfflineWarning(caughtError.message);
-        setIsOfflineFallback(true);
         setEvaluation(buildOfflineEvaluationFallback(request));
       } else {
         setError(
@@ -158,6 +142,7 @@ export default function Home() {
     setIsFollowUpLoading(true);
 
     const activeQuestion = followUpResult?.next_question ?? evaluation.follow_up_question;
+    const baseScore = followUpResult ? followUpResult.updated_score : evaluation.score;
     const request: FollowUpRequest = {
       topic: topic.trim(),
       explanation: explanation.trim(),
@@ -166,14 +151,11 @@ export default function Home() {
     };
 
     try {
-      const result = await submitFollowUp(request);
+      const result = await submitFollowUp(request, baseScore);
       setFollowUpResult(result);
       setFollowUpAnswer("");
     } catch (caughtError) {
       if (caughtError instanceof ApiRequestError && caughtError.isOffline) {
-        const baseScore = followUpResult ? followUpResult.updated_score : evaluation.score;
-        setFollowUpError(caughtError.message);
-        setIsOfflineFallback(true);
         setFollowUpResult(buildOfflineFollowUpFallback(request, baseScore));
         setFollowUpAnswer("");
       } else {
@@ -199,9 +181,18 @@ export default function Home() {
   const statusLabel = evaluation
     ? evaluation.misconception_flag
       ? "Misconception found"
-      : activeScore <= 20
-        ? "Needs more detail"
-        : "On track"
+      : activeScore < 50
+        ? "Needs depth"
+        : activeScore < 80
+          ? "On track"
+          : "Strong"
+    : "";
+  const statusTone = evaluation
+    ? evaluation.misconception_flag || activeScore < 50
+      ? "bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
+      : activeScore >= 80
+        ? "bg-[var(--color-positive-bg)] text-[var(--color-positive)]"
+        : "bg-[var(--color-raised)] text-[var(--color-accent)]"
     : "";
 
   return (
@@ -421,15 +412,6 @@ export default function Home() {
               </div>
             ) : evaluation ? (
               <div className="flex flex-col gap-6">
-                {offlineWarning && (
-                  <div
-                    role="alert"
-                    className="rounded-lg border border-[var(--color-warning)]/20 bg-[var(--color-warning-bg)] px-4 py-3 text-xs leading-5 text-[var(--color-warning)]"
-                  >
-                    Offline mode: concept-based estimate (start Rust API on :4000 for full scoring)
-                  </div>
-                )}
-
                 <div className="flex items-start justify-between gap-4 border-b border-[var(--color-border)] pb-4">
                   <div>
                     <p className="text-xs text-[var(--color-muted)]">Learning snapshot</p>
@@ -438,13 +420,7 @@ export default function Home() {
                     </h2>
                   </div>
                   <div className="flex flex-col items-end gap-2">
-                    <span
-                      className={`rounded-md px-2.5 py-1 text-xs font-medium ${
-                        evaluation.misconception_flag || activeScore <= 20
-                          ? "bg-[var(--color-warning-bg)] text-[var(--color-warning)]"
-                          : "bg-[var(--color-positive-bg)] text-[var(--color-positive)]"
-                      }`}
-                    >
+                    <span className={`rounded-md px-2.5 py-1 text-xs font-medium ${statusTone}`}>
                       {statusLabel}
                     </span>
                     {previousSnapshot && (
@@ -475,11 +451,9 @@ export default function Home() {
                           +{scoreDelta} vs initial
                         </span>
                       )}
-                      {isOfflineFallback && (
-                        <span className="font-mono text-xs text-[var(--color-muted)]">
-                          Offline estimate
-                        </span>
-                      )}
+                      <span className="font-mono text-xs text-[var(--color-muted)]">
+                        Concept evaluation
+                      </span>
                     </div>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-sm bg-[var(--color-border)]">

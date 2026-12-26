@@ -49,7 +49,11 @@ interface TopicFallbackProfile {
   followUpQuestion: string;
 }
 
-const API_BASE_URL = "http://127.0.0.1:4000";
+const API_BASE_URL = (process.env.NEXT_PUBLIC_API_URL ?? "").trim().replace(/\/+$/, "");
+
+export function hasConfiguredApi(): boolean {
+  return API_BASE_URL.length > 0;
+}
 
 const KNOWN_SHORT_TERMS = new Set([
   "api", "bfs", "cdn", "cpu", "dfs", "dom", "get", "jwt", "key", "lfu", "log", "lru", "map",
@@ -649,18 +653,27 @@ async function postJson<TRequest, TResponse>(
 }
 
 export function evaluateExplanation(request: EvaluationRequest): Promise<EvaluationResponse> {
+  if (!API_BASE_URL) {
+    return Promise.resolve(buildOfflineEvaluationFallback(request));
+  }
   return postJson<EvaluationRequest, EvaluationResponse>(
     "/api/evaluate",
     request,
-    "Offline mode: concept-based estimate (start Rust API on :4000 for full scoring).",
+    "The evaluation service is currently unavailable.",
   );
 }
 
-export function submitFollowUp(request: FollowUpRequest): Promise<FollowUpResponse> {
+export function submitFollowUp(
+  request: FollowUpRequest,
+  currentScore: number = 0,
+): Promise<FollowUpResponse> {
+  if (!API_BASE_URL) {
+    return Promise.resolve(buildOfflineFollowUpFallback(request, currentScore));
+  }
   return postJson<FollowUpRequest, FollowUpResponse>(
     "/api/follow-up",
     request,
-    "Offline mode: concept-based follow-up estimate (start Rust API on :4000 for full scoring).",
+    "The follow-up service is currently unavailable.",
   );
 }
 
