@@ -585,10 +585,18 @@ async function runPhase6Verification(): Promise<void> {
     writeFileSync(join(artifactDir, "db-snapshots.json"), JSON.stringify(dbSnapshots, null, 2), "utf8");
     writeFileSync(join(artifactDir, "timeline.json"), JSON.stringify(timeline, null, 2), "utf8");
 
+    const distinctMajors = new Set(
+      (pgPreflight?.instances ?? [])
+        .map((info) => info.major_version)
+        .filter((v): v is number => v !== null),
+    );
+    const singleMajor = distinctMajors.size === 1 ? Array.from(distinctMajors)[0] : null;
     const dbMode = pgPreflight
       ? pgPreflight.all_postgres_16
         ? "postgresql-16"
-        : "postgresql"
+        : singleMajor !== null
+          ? `postgresql-${singleMajor}-dryrun`
+          : "postgresql-dryrun"
       : "sqlite-pg-compat";
 
     const summary = {
