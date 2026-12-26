@@ -2,6 +2,12 @@ name: Phase 6 Live PostgreSQL 16 Validation
 
 on:
   workflow_dispatch:
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "blockchain-cert-node/**"
+      - ".github/workflows/phase6-pg16.yml"
 
 permissions:
   contents: read
